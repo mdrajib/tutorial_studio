@@ -6,6 +6,10 @@
 //   node engine/record.js odoo20 A2 en --dry      (print cue times only, no browser)
 //   node engine/record.js odoo20 A2 bn --from A2-S04   (retake from that scene on; splice it in the edit)
 //   node engine/record.js odoo20 open odoo/settings    (same Chrome + cursor, driven by your own mouse)
+//   node engine/record.js oloinvoicer A5 bn --capture  (no screen recorder: hidden Chrome, writes video/A5.mp4;
+//                                                  only for videos with login: false)
+//   node engine/record.js oloinvoicer A2 bn --window --to A2-S05   (visible Chrome with address bar, recorded off
+//                                                  the screen; waits for you to type secrets and cuts the waits)
 // Auto-login only on localhost, from the project's .env; on a live site you log in yourself.
 const fs = require('fs');
 const path = require('path');
@@ -20,6 +24,8 @@ const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applic
 const COLOR = p.config.cursorColor || '#7300d9';
 const COUNTDOWN_S = 3; // still seconds before scene 1
 const START_IN_S = 15; // on-screen countdown: time to press Record
+const CAPTURE = process.argv.includes('--capture');
+const WINDOW = process.argv.includes('--window');
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // Drawn cursor: follows mousemove, ripples on mousedown, survives page loads via sessionStorage.
@@ -46,6 +52,121 @@ const CURSOR_JS = `(() => {
   };
   document.readyState === 'loading' ? addEventListener('DOMContentLoaded', start) : start();
 })();`;
+
+// --capture: Chrome's own frames, each with its time, turned into a steady 1920x1080 30 fps MP4 that
+// starts exactly at scene 1, so the full narration track fits at 0:00.
+async function startCapture(page, out) {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'capture-'));
+  const cdp = await page.context().newCDPSession(page);
+  const frames = [];
+  cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
+    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`);
+    fs.writeFileSync(file, Buffer.from(data, 'base64'));
+    frames.push({ file, t: metadata.timestamp });
+  });
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 95, maxWidth: 1920, maxHeight: 1080 });
+  return async (startMs, endMs) => {
+    await cdp.send('Page.stopScreencast').catch(() => {});
+    const start = startMs / 1000, end = endMs / 1000;
+    // The last frame before the start is what is on screen at 0:00.
+    const first = Math.max(0, frames.findLastIndex((f) => f.t <= start));
+    const used = frames.slice(first).filter((f) => f.t < end);
+    if (!used.length) throw new Error('no frames captured');
+    const list = used.map((f, i) => {
+      const from = i ? f.t : start;
+      return `file '${f.file.replace(/\\/g, '/')}'\nduration ${Math.max(0.001, (used[i + 1]?.t ?? end) - from).toFixed(6)}`;
+    });
+    list.push(`file '${used[used.length - 1].file.replace(/\\/g, '/')}'`);
+    const txt = path.join(dir, 'frames.txt');
+    fs.writeFileSync(txt, list.join('\n'));
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    require('child_process').execFileSync(require('ffmpeg-static'), [
+      '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', txt,
+      '-vf', 'fps=30,scale=1920:1080:flags=lanczos,setsar=1', '-t', String(end - start),
+      '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out,
+    ], { stdio: ['ignore', 'inherit', 'inherit'] });
+    fs.rmSync(dir, { recursive: true, force: true });
+    console.log(`  saved ${out} (${used.length} frames)`);
+  };
+}
+
+// --window: a real, visible Chrome window with its address bar, in its own clean profile (no other tabs,
+// bookmarks or extensions), recorded straight off the screen. The screen's top-left 16:9 area is saved,
+// so nothing may cover it during the take. A black flash at each end ties the video clock to ours.
+const os = require('os');
+const { spawn, execFileSync } = require('child_process');
+const FFMPEG_SCREEN = process.env.FFMPEG_PATH || 'ffmpeg'; // needs ddagrab; the one on PATH
+const PROFILE = path.join(process.env.LOCALAPPDATA || os.homedir(), 'tutorial-studio', `${p.name}-chrome`);
+async function launchWindow() {
+  const prefs = path.join(PROFILE, 'Default', 'Preferences');
+  if (!fs.existsSync(prefs)) {
+    fs.mkdirSync(path.dirname(prefs), { recursive: true });
+    // No "Save password?" or address bubbles over the take.
+    fs.writeFileSync(prefs, JSON.stringify({ credentials_enable_service: false, profile: { password_manager_enabled: false }, autofill: { profile_enabled: false, credit_card_enabled: false } }));
+  }
+  const context = await chromium.launchPersistentContext(PROFILE, {
+    executablePath: CHROME, headless: false, viewport: null, bypassCSP: true, chromiumSandbox: true,
+    ignoreDefaultArgs: ['--enable-automation'],
+    args: ['--window-position=0,0', '--no-first-run', '--no-default-browser-check'],
+  });
+  await context.addInitScript(CURSOR_JS);
+  // No red squiggles under demo names.
+  await context.addInitScript("addEventListener('DOMContentLoaded', () => { document.documentElement.spellcheck = false; })");
+  const page = context.pages()[0] || (await context.newPage());
+  const cdp = await context.newCDPSession(page);
+  const { windowId } = await cdp.send('Browser.getWindowForTarget');
+  const s = await page.evaluate(() => ({ w: screen.width, dpr: devicePixelRatio }));
+  // A little past the captured area, so window edges and rounded corners stay out of it.
+  await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: -8, top: 0, width: s.w + 16, height: Math.round((s.w * 9) / 16) + 16 } });
+  const w = Math.floor((s.w * s.dpr) / 2) * 2, h = Math.floor((w * 9) / 16 / 2) * 2;
+  return { context, page, area: `${w}x${h}` };
+}
+const flash = (page, on) => page.evaluate((on) => new Promise((r) => {
+  let b = document.getElementById('__flash');
+  if (on && !b) { b = document.createElement('div'); b.id = '__flash'; b.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2147483647'; document.documentElement.appendChild(b); }
+  if (!on && b) b.remove();
+  requestAnimationFrame(() => requestAnimationFrame(r));
+}), on);
+async function startWindowCapture(page, area, out) {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const raw = out.replace(/\.mp4$/, '.raw.mkv');
+  const ff = spawn(FFMPEG_SCREEN, ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+    `ddagrab=framerate=30:draw_mouse=0:video_size=${area}:offset_x=0:offset_y=0,hwdownload,format=bgra`,
+    '-vf', 'format=nv12', '-c:v', 'h264_qsv', '-global_quality', '16', raw], { stdio: ['pipe', 'inherit', 'inherit'] });
+  const exited = new Promise((r) => ff.on('exit', r));
+  ff.on('error', (e) => console.error(`ffmpeg: ${e.message}`));
+  await flash(page, true);
+  await sleep(2500);
+  if (ff.exitCode !== null) throw new Error('screen capture did not start');
+  await flash(page, false);
+  const zero = Date.now(); // the first flash ends here on both clocks
+  return async (startMs, endMs, cuts) => {
+    await flash(page, true);
+    const flashed = Date.now();
+    await sleep(1000);
+    await flash(page, false);
+    ff.stdin.write('q');
+    await exited;
+    // Middle of the page only: the toolbar never goes black.
+    const log = require('child_process').spawnSync(FFMPEG_SCREEN, ['-hide_banner', '-i', raw, '-vf', 'crop=iw/2:ih/2:iw/4:ih/3,scale=320:-2,blackdetect=d=0.4:pix_th=0.05', '-an', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    const black = [...log.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    if (black.length < 2) throw new Error(`start/end flash not found; the raw take is ${raw}`);
+    const base = black[0][1], last = black[black.length - 1][0];
+    console.log(`  clock drift over the take: ${(last - base - (flashed - zero) / 1000).toFixed(2)} s`);
+    const at = (ms) => base + (ms - zero) / 1000;
+    const keep = [];
+    let from = startMs;
+    for (const [a, b] of cuts) { keep.push([from, a]); from = b; }
+    keep.push([from, endMs - 200]); // the end flash can bleed in; the frame before it is held instead
+    const parts = keep.filter(([a, b]) => b - a > 20);
+    const graph = parts.map(([a, b], i) => `[0:v]trim=${at(a).toFixed(3)}:${at(b).toFixed(3)},setpts=PTS-STARTPTS[v${i}]`).join(';')
+      + `;${parts.map((_, i) => `[v${i}]`).join('')}concat=n=${parts.length}:v=1:a=0,tpad=stop_mode=clone:stop_duration=0.2,fps=30,scale=1920:1080:flags=lanczos,setsar=1[out]`;
+    execFileSync(FFMPEG_SCREEN, ['-y', '-v', 'error', '-i', raw, '-filter_complex', graph, '-map', '[out]',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['ignore', 'inherit', 'inherit'] });
+    console.log(`  saved ${out} (raw take kept: ${raw})`);
+  };
+}
 
 function actions(page) {
   let at = { x: 960, y: 540 };
@@ -116,7 +237,29 @@ function actions(page) {
     await page.mouse.up();
     await page.keyboard.type(text, { delay: 30 });
   }
-  const api = { sceneStart: Date.now(), moveTo, until, pointAt, clickAt, smoothScrollTo, scrollBy, typeAt };
+  // Stop the narration clock while the owner types a secret; --window cuts this stretch out.
+  async function pause(message, done) {
+    const begin = Date.now();
+    api.pausedAt = page.url();
+    console.log(`  PAUSED: ${message}`);
+    await page.evaluate((m) => {
+      const b = document.createElement('div');
+      b.id = '__pause'; b.textContent = m;
+      b.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:14px 24px;border-radius:12px;background:#0f172a;color:#fff;font:600 20px system-ui;z-index:2147483646;pointer-events:none';
+      document.documentElement.appendChild(b);
+    }, message);
+    if (process.env.PAUSE_TEST) await sleep(Number(process.env.PAUSE_TEST));
+    else await done();
+    await page.evaluate(() => document.getElementById('__pause')?.remove()).catch(() => {});
+    await page.mouse.move(at.x, at.y);
+    await sleep(300);
+    const end = Date.now();
+    console.log(`  resumed after ${((end - begin) / 1000).toFixed(0)} s`);
+    api.sceneStart += end - begin;
+    api.paused += end - begin;
+    api.cuts.push([begin, end]);
+  }
+  const api = { sceneStart: Date.now(), paused: 0, cuts: [], pause, moveTo, until, pointAt, clickAt, smoothScrollTo, scrollBy, typeAt };
   return api;
 }
 
@@ -136,14 +279,19 @@ function cuer(words, id) {
 const launch = (kiosk) =>
   chromium.launch({
     executablePath: CHROME,
-    headless: false,
+    headless: CAPTURE,
     ignoreDefaultArgs: ['--enable-automation'], // hides the "controlled by automated software" bar
     // kiosk: no address bar for scripted takes; open mode keeps it reachable (F11 / Ctrl+T).
     args: [kiosk ? '--kiosk' : '--start-fullscreen', `--force-device-scale-factor=${SCALE}`, '--disable-infobars'],
   });
 // bypassCSP: a strict script-src blocks waitForFunction and the injected cursor.
 async function newPage(browser) {
-  const context = await browser.newContext({ viewport: null, bypassCSP: true });
+  const context = await browser.newContext({
+    bypassCSP: true,
+    ...(CAPTURE
+      ? { viewport: { width: Math.round(1920 / SCALE), height: Math.round(1080 / SCALE) }, deviceScaleFactor: Number(SCALE) }
+      : { viewport: null }),
+  });
   await context.addInitScript(CURSOR_JS);
   return context.newPage();
 }
@@ -172,6 +320,16 @@ async function newPage(browser) {
     video.scenes = Object.fromEntries(ids.slice(ids.indexOf(from)).map((id) => [id, video.scenes[id]]));
   }
 
+  const to = process.argv.includes('--to') ? process.argv[process.argv.indexOf('--to') + 1] : null;
+  if (to) {
+    if (!video.scenes[to]) throw new Error(`no scene ${to} in ${videoId}`);
+    const ids = Object.keys(video.scenes);
+    video.scenes = Object.fromEntries(ids.slice(0, ids.indexOf(to) + 1).map((id) => [id, video.scenes[id]]));
+  }
+
+  // --skip: a scene that needs another starting state (logged out, say) is taken on its own.
+  if (process.argv.includes('--skip')) delete video.scenes[process.argv[process.argv.indexOf('--skip') + 1]];
+
   // Slots and word timings from the audio. A silent video carries fixed `slots` (ms) and no timings.
   let slot = video.slots, words = {};
   if (!slot) {
@@ -191,15 +349,18 @@ async function newPage(browser) {
     const stub = new Proxy(() => stub, { get: (_, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : stub), apply: () => stub });
     for (const [id, run] of Object.entries(video.scenes)) {
       const log = (kind) => async (_t, t) => console.log(`  ${id} ${kind} at ${(t / 1000).toFixed(1)} s (slot ${slot[id] / 1000} s)`);
-      await run(stub, { until: async () => {}, moveTo: async () => {}, smoothScrollTo: async () => {}, scrollBy: async () => {}, pointAt: log('point'), clickAt: log('click'), typeAt: async (_t, _x, t) => log('type')(_t, t) }, cuer(words[id] || [], id));
+      await run(stub, { pause: async () => {}, until: async () => {}, moveTo: async () => {}, smoothScrollTo: async () => {}, scrollBy: async () => {}, pointAt: log('point'), clickAt: log('click'), typeAt: async (_t, _x, t) => log('type')(_t, t) }, cuer(words[id] || [], id));
     }
     return;
   }
 
+  if (CAPTURE && p.config.login && video.login !== false)
+    throw new Error(`${videoId} needs a sign-in, which a hidden Chrome can't offer; run it without --capture`);
   const login = p.config.login;
   const autoLogin = /\/\/(localhost|127\.0\.0\.1)[:/]?/.test(BASE) && process.env.DEMO_EMAIL && process.env.DEMO_PASSWORD;
-  const browser = await launch(true);
-  const page = await newPage(browser);
+  const win = WINDOW ? await launchWindow() : null;
+  const browser = win ? win.context : await launch(true);
+  const page = win ? win.page : await newPage(browser);
   try {
     if (login && video.login !== false) {
       await page.goto(BASE + login.path);
@@ -212,15 +373,18 @@ async function newPage(browser) {
       }
       await page.waitForURL(new RegExp(login.landed), { timeout: 0 });
     }
-    await page.goto(BASE + video.start);
-    if (video.ready) await video.ready(page);
+    // A retake can begin on another page: startAt: { 'A2-S06': '/login' }.
+    const startAt = from && video.startAt?.[from];
+    await page.goto(BASE + (startAt || video.start));
+    if (video.ready && !startAt) await video.ready(page);
+    if (startAt) await page.waitForLoadState('networkidle').catch(() => {});
     await page.mouse.move(960, 540);
 
     const total = Object.keys(video.scenes).reduce((s, id) => s + slot[id], 0);
     console.log(`${videoId} (${lang}): ${Object.keys(video.scenes).length} scenes, ${(total / 1000).toFixed(0)} s.`);
     // On-page countdown (the terminal is hidden behind full-screen Chrome); trim it out in the edit.
     // Starts by itself so you only press Record; Space starts early.
-    await page.evaluate(
+    if (!CAPTURE && !WINDOW) await page.evaluate(
       (secs) =>
         new Promise((resolve) => {
           const b = document.createElement('div');
@@ -243,6 +407,19 @@ async function newPage(browser) {
     await sleep(COUNTDOWN_S * 1000);
     console.log('  recording.');
 
+    const outFile = path.join(p.dir, 'video', `${videoId}${from ? `-from-${from.split('-')[1]}` : ''}${process.env.PAUSE_TEST ? '-test' : ''}.mp4`);
+    if (win) {
+      // A title of our own, so the owner's other Chrome windows can't match.
+      await page.evaluate(() => { window.__t = document.title; document.title = 'tutorial-studio take'; });
+      await sleep(400);
+      execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'focus-window.ps1'), '-Title', 'tutorial-studio take', '-X', '6', '-Y', '500']);
+      await page.evaluate(() => { document.title = window.__t; });
+      await sleep(300);
+      if (!(await page.evaluate(() => document.hasFocus()))) throw new Error('the page does not have the keyboard focus');
+      await page.mouse.move(960, 540);
+    }
+    const stop = win ? await startWindowCapture(page, win.area, outFile) : CAPTURE ? await startCapture(page, outFile) : null;
+    if (stop) await sleep(1000);
     const a = actions(page);
     let elapsed = 0;
     let t0 = Date.now();
@@ -252,6 +429,8 @@ async function newPage(browser) {
       console.log(`  ${mmss(Date.now() - rec0)}  ${id}`);
       a.sceneStart = t0 + elapsed;
       await run(page, a, cuer(words[id] || [], id));
+      t0 += a.paused;
+      a.paused = 0;
       elapsed += slot[id];
       const late = Date.now() - (t0 + elapsed);
       // An overrun (an AI wait, a slow page) pushes the clock, not the next scene's cues; cut it in the edit.
@@ -262,7 +441,21 @@ async function newPage(browser) {
       await sleep(t0 + elapsed - Date.now());
     }
     console.log(`  ${mmss(Date.now() - rec0)}  done: stop the recorder.`);
-    await sleep(3000);
+    if (stop) await stop(rec0, Date.now(), a.cuts);
+    else await sleep(3000);
+    if (win && !process.env.PAUSE_TEST) {
+      // Stay open, so a wrong code or an extra step can be finished by hand.
+      console.log(`  now at ${page.url()}\n  Chrome stays open until the page moves on from here, or you close it.`);
+      page.on('framenavigated', (f) => f === page.mainFrame() && console.log(`  now at ${f.url()}`));
+      let closed = false;
+      browser.on('close', () => (closed = true));
+      while (!closed && a.pausedAt && page.url() === a.pausedAt) await sleep(1000);
+      if (!closed) {
+        await sleep(6000);
+        await page.screenshot({ path: outFile.replace(/\.mp4$/, '.end.png') });
+        console.log(`  finished at ${page.url()}`);
+      }
+    }
   } finally {
     await browser.close();
   }
