@@ -1,6 +1,6 @@
 # Tutorial Studio: plan
 
-Status: plan only. Nothing below is built yet except the existing CLI engine (`engine/`, `projects/brandluka/`).
+Status: plan only. Nothing below is built yet except the existing CLI engine (`engine/`, `projects/odoo20/`).
 
 ## 1. Goal
 
@@ -62,7 +62,7 @@ workspace/         your data (gitignored)
 
 ## 5. Organisation: project-wise, two video types
 
-A **project** is one app (for example Brandluka). Each project holds:
+A **project** is one app or topic (for example Odoo 20). Each project holds:
 
 - **Settings:** app URL, demo login (encrypted), brand colours and logo, default voice, avatar, languages, tone.
 - **Knowledge:** crawled pages, the navigation map, glossary, approved scripts, proven click paths, your docs.
@@ -294,10 +294,10 @@ Installed: Node 24, Git, Chrome 155, PostgreSQL 16 (running service), `ffmpeg-st
 
 ## 16. Build order
 
-1. **Foundation:** TypeScript server, Postgres with Drizzle, pg-boss, workspace layout, result cache, cost ledger and price table, `start.bat`/`stop.bat`/`status.bat`, UI shell, Settings, import of `projects/brandluka`.
+1. **Foundation:** TypeScript server, Postgres with Drizzle, pg-boss, workspace layout, result cache, cost ledger and price table, `start.bat`/`stop.bat`/`status.bat`, UI shell, Settings, import of `projects/odoo20`.
 2. **Existing engine in the UI:** voice, record and captions run from the interface with live progress; estimates and the Costs page.
 3. **Research and script:** local crawl, project knowledge (pgvector), script generation in EN and BN, editable script view.
-4. **Click planning agent:** test on Brandluka and two other apps; series planner; stale-video detection after re-crawl.
+4. **Click planning agent:** test on Odoo 20 and two other apps; series planner; stale-video detection after re-crawl.
 5. **Remotion render:** captions, callouts, zoom, intro/outro; drop the external screen recorder.
 6. **Explainers:** Explainers menu and wizard, visual planning, explainer templates (title cards, bullet reveals, counters, screenshot pans).
 7. **Voice cloning and avatars:** Voices and Avatars pages, HeyGen render and overlay.

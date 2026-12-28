@@ -1,0 +1,14 @@
+{
+  "url": "http://localhost:8069",
+  "languages": ["en", "bn"],
+  "voice": { "voiceId": "MmKnPDHrcojbMd98A1Xv", "modelId": "eleven_v4" },
+  "cursorColor": "#714B67",
+  "scale": "1.1",
+  "login": {
+    "path": "/web/login",
+    "email": "input[name=login]",
+    "password": "input[name=password]",
+    "submit": "button[type=submit]",
+    "landed": "/odoo"
+  }
+}
