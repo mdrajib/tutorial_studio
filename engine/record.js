@@ -2,15 +2,15 @@
 // records. Each scene lasts exactly its slot (longest language + 1 s, same as audio.js), so the full
 // narration track lines up with no re-timing. A drawn cursor + click ripple is injected because the
 // script never moves the real mouse. Click steps live in projects/<name>/videos.js.
-//   node engine/record.js brandluka A1 bn            (one take per language; the cursor follows that narration)
-//   node engine/record.js brandluka A1 en --dry      (print cue times only, no browser)
-//   node engine/record.js brandluka A1 bn --from A1-S04   (retake from that scene on; splice it in the edit)
-//   node engine/record.js brandluka open register    (same Chrome + cursor, driven by your own mouse)
+//   node engine/record.js odoo20 A2 bn            (one take per language; the cursor follows that narration)
+//   node engine/record.js odoo20 A2 en --dry      (print cue times only, no browser)
+//   node engine/record.js odoo20 A2 bn --from A2-S04   (retake from that scene on; splice it in the edit)
+//   node engine/record.js odoo20 open odoo/settings    (same Chrome + cursor, driven by your own mouse)
 // Auto-login only on localhost, from the project's .env; on a live site you log in yourself.
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
-const { project, scripts, clip, slotOf, hasAudio } = require('./lib');
+const { project, scripts, cueNorm, clip, slotOf, hasAudio } = require('./lib');
 
 const p = project(process.argv[2]);
 const BASE = (process.env.APP_URL || p.config.url || '').replace(/\/+$/, '');
@@ -125,10 +125,8 @@ function actions(page) {
 // match by prefix, so 'workspaces' also finds Bangla "Workspaces-এ".
 function cuer(words, id) {
   let from = 0;
-  // \p{M} kept: vowel signs in Bangla and other Indic scripts are marks, not letters.
-  const norm = (s) => s.toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '');
   return (...alts) => {
-    const i = words.findIndex((w, j) => j >= from && alts.some((a) => norm(w.text).startsWith(a.toLowerCase())));
+    const i = words.findIndex((w, j) => j >= from && alts.some((a) => cueNorm(w.text).startsWith(a.toLowerCase())));
     if (i < 0) throw new Error(`${id}: no word ${alts.join('/')} in the narration`);
     from = i + 1;
     return words[i].start * 1000;

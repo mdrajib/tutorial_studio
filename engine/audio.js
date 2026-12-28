@@ -2,10 +2,10 @@
 // projects/<name>/audio/<video>/<scene>-<slug>-<lang>.mp3, plus word timings (<clip>.words.json) for
 // record.js and captions.js, a full padded track per video per language, and audio/README.md.
 // Existing clips are skipped, so re-running only fills gaps.
-//   node engine/audio.js brandluka                     (everything missing)
-//   node engine/audio.js brandluka A1                  (only video A1)
-//   node engine/audio.js brandluka --force A1-S04      (retake one scene, all languages; or A1-S04-bn)
-//   node engine/audio.js brandluka --index             (index only, no API calls)
+//   node engine/audio.js odoo20                     (everything missing)
+//   node engine/audio.js odoo20 A1                  (only video A1)
+//   node engine/audio.js odoo20 --force A1-S04      (retake one scene, all languages; or A1-S04-bn)
+//   node engine/audio.js odoo20 --index             (index only, no API calls)
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');

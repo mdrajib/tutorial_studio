@@ -1,8 +1,8 @@
 // Captions per video per language: projects/<name>/captions/<video>-<lang>.srt, timed to the full track
 // (each scene padded to its slot), from the clips' word timings. Also prints each scene's start, for
 // YouTube chapters.
-//   node engine/captions.js brandluka          (every video with complete audio)
-//   node engine/captions.js brandluka A1 A2    (only these)
+//   node engine/captions.js odoo20          (every video with complete audio)
+//   node engine/captions.js odoo20 A1 A2    (only these)
 // An edit that doesn't follow the full track (a hand-recorded middle, a wait left in) needs its
 // captions shifted in the editor or YouTube Studio.
 const fs = require('fs');

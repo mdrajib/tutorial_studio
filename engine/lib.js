@@ -22,6 +22,12 @@ function project(name) {
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
+// A narration word as cue('...') sees it: lowercased, surrounding punctuation stripped. Used by
+// record.js when it matches cues against the clip, and by check-cues.js against the script text, so
+// the two can't disagree about what counts as a match.
+// \p{M} kept: vowel signs in Bangla and other Indic scripts are marks, not letters.
+const cueNorm = (s) => s.toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '');
+
 const duration = (f) =>
   Number(execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]).toString());
 
@@ -54,4 +60,4 @@ const clip = (p, v, s, lang, ext = '.mp3') => path.join(p.audio, v.dir, `${s.id}
 const slotOf = (p, v, s) => Math.ceil(Math.max(...p.languages.map((l) => duration(clip(p, v, s, l)))) + 1);
 const hasAudio = (p, v, s) => p.languages.every((l) => fs.existsSync(clip(p, v, s, l)) && fs.existsSync(clip(p, v, s, l, '.words.json')));
 
-module.exports = { ROOT, project, slug, duration, scripts, clip, slotOf, hasAudio };
+module.exports = { ROOT, project, slug, cueNorm, duration, scripts, clip, slotOf, hasAudio };
