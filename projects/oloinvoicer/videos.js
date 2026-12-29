@@ -1573,6 +1573,57 @@ module.exports = ({ phone } = {}) => ({
       },
     },
   },
+  // Looks only: nothing is saved. The amounts differ between the two demo accounts.
+  E1: {
+    start: '/dashboard',
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'E1-S01': async (page, a, cue) => {
+        await menuTo(page, a, 'Reports', 'Due Reports', cue('due') + 300);
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/customer-due-report\/?$/);
+          await karimRow(page).waitFor();
+        });
+      },
+      'E1-S02': async (page, a, cue) => {
+        if (phone) await slideTable(page); // the last column is cut off a little
+        await a.pointAt(karimRow(page).locator('td').nth(1), cue('name', 'নামের'));
+        await a.pointAt(karimRow(page).locator('td').nth(3), cue('due'));
+      },
+      'E1-S03': async (page, a, cue) => {
+        // Back again, or the first letters of the total are cut off.
+        if (phone) await page.locator('table tbody tr').first().evaluate((el) => {
+          for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollLeft) p.scrollTo({ left: 0, behavior: 'smooth' });
+        });
+        await a.pointAt(page.getByText('Total Due Amount').last(), cue('total'));
+      },
+      'E1-S04': async (page, a, cue) => {
+        const filter = page.getByPlaceholder('Search Partner...');
+        await a.clickAt(filter, cue('filter'));
+        const name = page.getByText('Karim Store', { exact: true }).first(); // the list under the filter comes before the table
+        await a.wait(() => name.waitFor());
+        await a.clickAt(name, cue('karim'));
+        await a.wait(() => page.locator('table tbody tr').filter({ hasText: /INV\d+/ }).first().waitFor());
+        if (isLive(page) && (await filter.inputValue()) !== 'Karim Store') throw new Error('the filter does not hold Karim Store');
+      },
+      'E1-S05': async (page, a, cue) => {
+        const row = page.locator('table tbody tr').filter({ hasText: /INV\d+/ }).first();
+        await a.pointAt(row.locator('td').nth(0), cue('invoice', 'ইনভয়েস'));
+        await a.pointAt(row.locator('td').nth(1), cue('date', 'তারিখ'));
+        await a.pointAt(row.locator('td').nth(2), cue('left', 'বাকি'));
+        await a.pointAt(page.getByText('Total Due Amount').last(), cue('exactly', 'ঠিকঠাক'));
+      },
+      'E1-S06': async (page, a, cue) => {
+        await a.clickAt(page.getByPlaceholder('Search Partner...').locator('xpath=following::button[1]'), cue('x', 'ক্রস') + 300);
+        await a.wait(() => karimRow(page).waitFor());
+      },
+      'E1-S07': async (page, a, cue) => {
+        await a.pointAt(karimRow(page).locator('td').nth(3), cue('due', 'বাকিটা'));
+        await a.pointAt(karimRow(page).locator('td').nth(1), cue('name', 'নামটাও'));
+      },
+    },
+  },
   // Points only; nothing is saved. Take it after C1 and C3, so that the cards have numbers.
   A1: {
     start: '/dashboard',
