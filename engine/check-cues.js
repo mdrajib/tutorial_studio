@@ -22,7 +22,7 @@ const stub = new Proxy(() => stub, {
   apply: () => stub,
 });
 const noop = async () => {};
-const cursor = { pause: noop, until: noop, moveTo: noop, smoothScrollTo: noop, scrollBy: noop, pointAt: noop, clickAt: noop, typeAt: noop };
+const cursor = { pause: noop, wait: noop, skip: noop, until: noop, moveTo: noop, smoothScrollTo: noop, scrollBy: noop, pointAt: noop, clickAt: noop, typeAt: noop };
 
 const all = scripts(p);
 // A typo'd id would otherwise check nothing and report all clear, same reason audio.js refuses one.

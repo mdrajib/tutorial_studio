@@ -4,8 +4,9 @@
 
 const field = (page, label, nth = 0) => page.getByLabel(label).nth(nth);
 const button = (page, text) => page.locator('button:visible', { hasText: text }).first();
-// The sign-in box sits last in the page, after the header links with the same words.
-const inBox = (page, text) => page.locator('button:visible, a:visible').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`, 'i') }).last();
+// The free page's sign-in box: the header and footer have links with the same words.
+const inBox = (page, text) => page.locator('div').filter({ has: page.getByText('Sign in to download') }).filter({ hasText: 'Log in' }).last()
+  .locator('button, a').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`, 'i') }).first();
 const previewTitle = (page) => page.getByRole('heading', { name: /^(tax )?invoice$/i }).first();
 
 // Point, click, select what is there (number fields start at 0 or 1) and type over it.
@@ -26,10 +27,214 @@ const MOBILE = process.env.DEMO_MOBILE || '01700000000';
 // The demo account's email, from this project's .env (not committed).
 const EMAIL = process.env.DEMO_EMAIL || 'demo@example.com';
 
-module.exports = () => ({
+// PAUSE_TEST rehearses: whatever would change the account (saves, uploads, Select) is pointed at, not clicked.
+const REHEARSE = !!process.env.PAUSE_TEST;
+const press = (a, target, t) => (REHEARSE ? a.pointAt(target, t) : a.clickAt(target, t));
+const menuItem = (page, text) => page.locator('a:visible, button:visible').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first();
+const tab = (page, text) => page.locator('button:visible').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).last();
+const input = (page, id) => page.locator(`[id="${id}"], [name="${id}"]`).first();
+// Some ids are used twice in the invoice page, once hidden; the pop-up's own field comes last.
+const shown = (page, id) => page.locator(`[id="${id}"]:visible, [name="${id}"]:visible`).last();
+
+// Saving in Settings logs you out. The login page shows for a moment, the owner types the password, and
+// the take goes on in Settings; the waits are cut.
+async function loginAgain(page, a) {
+  await a.pause('Saving.', async () => {
+    await page.waitForURL(/login/, { timeout: 20000 }).catch(async () => {
+      console.log(`  ! no login page after saving, now at ${page.url()}`);
+      await page.goto(new URL('/login', page.url()).href);
+    });
+    await page.locator('#password').waitFor();
+    await page.waitForTimeout(800);
+  });
+  await a.until(Date.now() - a.sceneStart + 900);
+  await a.pause('Recording is paused. Type the password, then press Tab.', async () => {
+    await page.locator('#email').fill(EMAIL);
+    await page.locator('#password').click();
+    while (!((await filled(page, '#password', 6)) && (await page.evaluate(() => document.activeElement?.id !== 'password')))) await page.waitForTimeout(300);
+    await page.locator('button:visible', { hasText: /^\s*Login\s*$/ }).first().click();
+    await page.waitForURL(/dashboard/, { timeout: 0 });
+    await page.goto(new URL('/dashboard/settings', page.url()).href);
+    await tab(page, 'Account').waitFor();
+    await page.waitForTimeout(2000);
+  });
+}
+
+async function upload(page, a, box, file, t, tUpload) {
+  if (REHEARSE) {
+    await a.pointAt(page.getByText(box), t);
+    return a.pointAt(page.locator('button:visible', { hasText: /^\s*Upload\s*$/ }).nth(/Logo/.test(box) ? 0 : 1), tUpload);
+  }
+  const chosen = page.waitForEvent('filechooser');
+  await a.clickAt(page.getByText(box), t);
+  await (await chosen).setFiles(require('path').join(__dirname, 'assets', file));
+  await a.clickAt(page.locator('button:visible:enabled', { hasText: /^\s*Upload\s*$/ }).first(), tUpload);
+}
+
+// A form in a pop-up scrolls inside its own box: bring the target into view there first.
+async function reveal(a, target) {
+  const dy = await target.evaluate((el) => {
+    let p = el.parentElement;
+    while (p && !(p.scrollHeight > p.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement;
+    const bottom = Math.min(p ? p.getBoundingClientRect().bottom : innerHeight, innerHeight - 40);
+    return Math.max(0, el.getBoundingClientRect().bottom - bottom + 20);
+  });
+  if (dy) await a.scrollBy(dy, 450);
+}
+
+// replace, for number fields that the page may redraw while they are typed into: checked, and typed again.
+async function setNumber(page, a, target, text, t) {
+  await a.pointAt(target, t);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(150); // a redraw just after the click drops the selection
+  await target.selectText();
+  await page.keyboard.type(text, { delay: 30 });
+  if (typeof page.url() !== 'string') return; // --dry
+  for (let i = 0; i < 3 && Number(await target.inputValue()) !== Number(text); i++) {
+    await target.selectText();
+    await page.keyboard.type(text, { delay: 30 });
+    await page.waitForTimeout(100);
+  }
+  const value = Number(await target.inputValue());
+  if (value !== Number(text)) throw new Error(`the number field shows ${value}, not ${text}`);
+}
+
+// Chrome saves the file itself, so its download bubble shows the real file name. Resolves to the file's path.
+async function chromeDownload(page) {
+  const fs = require('fs'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'download-'));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+  return async () => {
+    for (let i = 0; i < 200; i++) {
+      const name = fs.readdirSync(dir).find((n) => n.endsWith('.pdf'));
+      if (name) return path.join(dir, name);
+      await page.waitForTimeout(100);
+    }
+    throw new Error('the PDF did not download');
+  };
+}
+
+// The downloaded PDF itself, in a new tab. Opened from the page, so the address bar shows no local folder.
+async function openPdf(page, file) {
+  const popup = page.waitForEvent('popup');
+  await page.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    open(`${URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))}#toolbar=0&navpanes=0`);
+  }, require('fs').readFileSync(file).toString('base64'));
+  return popup;
+}
+
+// The phone menu slides in: aim at its items only once it has stopped.
+async function openMenu(page, a, t, name) {
+  await a.clickAt(page.locator('button.lg\\:hidden:visible').first(), t);
+  const box = async () => (await menuItem(page, name).boundingBox().catch(() => null))?.x;
+  for (let x = null, i = 0; i < 25; i++) {
+    const now = await box();
+    if (now >= 0 && now === x) return;
+    x = now;
+    await page.waitForTimeout(80);
+  }
+}
+
+// The item form has a Save bar fixed over the bottom of the page: scroll until the target is clear of it.
+async function aboveBar(a, target) {
+  const dy = await target.evaluate((el) => Math.max(0, el.getBoundingClientRect().bottom - innerHeight + 130));
+  if (dy) await a.scrollBy(dy, 500);
+}
+
+// A wide table scrolls inside its own box: slide it so its last column shows.
+const slideTable = (page, within = page) => within.locator('table tbody tr').first().evaluate((el) => {
+  let p = el.parentElement;
+  while (p && !(p.scrollWidth > p.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement;
+  p?.scrollBy({ left: p.scrollWidth, behavior: 'smooth' });
+});
+
+// False in --dry, where the page is a stand-in.
+const isLive = (page) => typeof page.url() === 'string';
+const dashboardReady = async (page) => {
+  await page.getByText('Collection').first().waitFor();
+  await page.waitForTimeout(1500);
+};
+
+// Fills a search field and picks the match, off camera.
+async function pick(page, id, part, full) {
+  await shown(page, id).click();
+  await page.keyboard.type(part, { delay: 40 });
+  await page.getByText(full, { exact: true }).last().click();
+  await page.waitForTimeout(400);
+}
+
+// The installment window, and Karim Store's row on the Installment page.
+const planBox = (page) => page.locator('div.fixed:visible').filter({ has: page.locator('#installment-amount') }).last();
+const planRow = (page) => page.locator('table tbody tr').filter({ hasText: REHEARSE ? /INV\d+/ : 'Karim Store' }).first();
+const dmy = (d) => [d.getDate(), d.getMonth() + 1, d.getFullYear()].map((n) => String(n).padStart(2, '0')).join('/');
+// Today, n months on; the last day of a shorter month.
+const monthsOn = (n) => {
+  const d = new Date();
+  const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate();
+  return new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last));
+};
+// Clicks Create once, only when the form holds the next planned installment, and waits for its row.
+async function addInstallment(page, a, t, n, count) {
+  if (isLive(page)) {
+    const date = await page.locator('#date-picker').inputValue(), amount = await page.locator('#installment-amount').inputValue();
+    if (date !== dmy(monthsOn(n)) || Number(amount) !== 400) throw new Error(`the form says ${date} and ${amount}, not ${dmy(monthsOn(n))} and 400`);
+  }
+  await press(a, planBox(page).locator('button').filter({ hasText: /^\s*Create\s*$/ }).first(), t);
+  if (REHEARSE) return;
+  await a.wait(() => page.waitForFunction((c) => new RegExp(`PENDING\\s*\\( ${c} \\)`, 'i').test([...document.querySelectorAll('.fixed')].map((e) => e.innerText).join(' ')), count, { timeout: 15000 }));
+}
+
+// Karim Store's 1200 invoice that has no schedule yet, and the window that sets one.
+const repeatRow = (page) => page.locator('table tbody tr').filter({ hasText: 'Karim Store' }).filter({ hasText: /\b1200\.00/ }).filter({ hasNotText: 'RECURRING' }).first();
+const repeatBox = (page) => page.locator('div.fixed:visible').filter({ hasText: 'Enable Recurring Invoice' }).last();
+const karimRow = (page) => page.locator('table tbody tr').filter({ hasText: 'Karim Store' }).first();
+// The paid 12000 invoice, and the credit note made from it.
+const returnRow = (page) => page.locator('table tbody tr').filter({ hasText: 'Karim Store' }).filter({ hasText: /12000\.00/ }).first();
+const noteRow = (page) => (REHEARSE
+  ? page.locator('table tbody tr').filter({ hasText: /CN\d+/ })
+  : page.locator('table tbody tr').filter({ hasText: 'Karim Store' }).filter({ hasText: /2400\.00/ })).first();
+// The bill D1 makes.
+const billRow = (page) => (REHEARSE
+  ? page.locator('table tbody tr').filter({ hasText: /BILL\d+/ })
+  : page.locator('table tbody tr').filter({ hasText: 'Dhaka Fabrics' }).filter({ hasText: /16000\.00/ })).first();
+// The 16000 bill, and its payment window.
+const bigBill = (page) => page.locator('table tbody tr').filter({ hasText: 'Dhaka Fabrics' }).filter({ hasText: /16000\.00/ }).first();
+const billBox = (page) => page.locator('div.fixed:visible').filter({ has: page.getByPlaceholder(/Enter amount/) }).last();
+// The expense D4 saves (in a rehearsal, whichever is there), and its form.
+const costRow = (page) => (REHEARSE
+  ? page.locator('table tbody tr').filter({ hasText: /Rent|Utilities/ })
+  : page.locator('table tbody tr').filter({ hasText: 'Rent' }).filter({ has: page.locator('td').filter({ hasText: /^\s*5000\s*$/ }) })).first(); // the cell itself: a row's texts run together
+const costBox = (page) => page.locator('div.fixed:visible').filter({ has: page.locator('select#cat') }).last();
+// The payment window's x. Its other button records the payment, so a button with words is never clicked.
+async function closePayment(page) {
+  if (!isLive(page)) return;
+  const x = page.locator('div.fixed:visible').filter({ has: page.getByPlaceholder(/Enter amount/) }).last().locator('button').filter({ hasText: /^\s*$/ });
+  if ((await x.count()) !== 1) throw new Error('the payment window should have one button without words, its x');
+  await x.click();
+}
+const payBox = (page) => page.locator('div').filter({ has: page.getByText('Remaining Amount') }).filter({ has: page.getByPlaceholder(/Enter amount/) }).filter({ has: page.locator('button') }).last();
+
+// Opens a link inside a menu group, opening the menu (phone) and the group only when they are shut.
+async function menuTo(page, a, group, item, t) {
+  const link = menuItem(page, item);
+  const reach = async (l) => isLive(page) && (await l.isVisible()) && l.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  const burger = page.locator('button.lg\\:hidden:visible').first();
+  if (!(await reach(menuItem(page, group))) && isLive(page) && (await burger.isVisible())) await openMenu(page, a, t - 2900, group);
+  if (!(await reach(link))) await a.clickAt(menuItem(page, group), t - 1300);
+  await a.clickAt(link, t);
+}
+
+// phone: the 9:16 take, where the menus sit behind a button.
+module.exports = ({ phone } = {}) => ({
   A2: {
     start: '/',
-    startAt: { 'A2-S06': '/login', 'A2-S07': '/login' },
+    startAt: { 'A2-S06': '/login', 'A2-S07': '/login', 'A2-S08': '/dashboard' },
     login: false,
     ready: async (page) => {
       await headerRegister(page).waitFor();
@@ -38,10 +243,16 @@ module.exports = () => ({
       'A2-S01': async (page, a, cue) => {
         await a.scrollBy(700, 1100);
         await a.scrollBy(-700, 900);
-        await a.pointAt(headerRegister(page), cue('account', 'অ্যাকাউন্ট'));
+        const t = cue('account', 'অ্যাকাউন্ট');
+        if (phone) {
+          await a.clickAt(page.getByRole('button', { name: 'Toggle menu' }), t);
+          await a.moveTo(headerRegister(page));
+        } else await a.pointAt(headerRegister(page), t);
       },
       'A2-S02': async (page, a, cue) => {
         await a.clickAt(headerRegister(page), cue('register'));
+        await page.waitForURL(/register/);
+        await page.waitForLoadState('load');
         await a.typeAt(page.locator('#name'), 'Rahim Ahmed', cue('name', 'নাম'));
         await a.typeAt(page.locator('#email'), EMAIL, cue('email', 'ইমেইল'));
         await a.typeAt(page.locator('#mobile'), MOBILE, cue('mobile', 'মোবাইল'));
@@ -98,14 +309,1338 @@ module.exports = () => ({
       },
       'A2-S08': async (page, a, cue) => {
         const t = cue('logo', 'লোগো');
+        if (phone) await a.clickAt(page.locator('button.lg\\:hidden:visible').first(), 700);
         const settings = page.locator('a:visible, button:visible').filter({ hasText: /^\s*Settings\s*$/ }).first();
+        // The phone menu slides in: aim only once it has stopped.
+        for (let x = null; phone; ) {
+          const now = (await settings.boundingBox())?.x;
+          if (now >= 0 && now === x) break;
+          x = now;
+          await page.waitForTimeout(80);
+        }
         if (await settings.count()) await a.pointAt(settings, t);
         else console.log('  ! no Settings item found; the cursor stays still');
       },
     },
   },
+  A3: {
+    start: '/dashboard',
+    login: false, // the recording profile is already signed in to the demo account
+    // Settings reopens on the tab used last, so leave it on Account.
+    ready: async (page) => {
+      await page.goto(new URL('/dashboard/settings', page.url()).href);
+      await tab(page, 'Account').click();
+      await page.waitForTimeout(1000);
+      await page.goto(new URL('/dashboard', page.url()).href);
+      await page.getByText('Collection').first().waitFor();
+    },
+    scenes: {
+      'A3-S01': async (page, a, cue) => {
+        const t = cue('settings');
+        if (phone) {
+          await a.clickAt(page.locator('button.lg\\:hidden:visible').first(), t - 1900);
+          await page.waitForTimeout(500);
+        }
+        await a.clickAt(menuItem(page, 'Settings'), t);
+      },
+      'A3-S02': async (page, a, cue) => {
+        await a.pointAt(page.getByText('ACCOUNT INFORMATION').first(), cue('account', 'অ্যাকাউন্টের'));
+        await a.clickAt(button(page, 'Manage Account'), cue('manage'));
+        await a.pointAt(button(page, 'Save Changes'), cue('save'));
+      },
+      'A3-S03': async (page, a, cue) => {
+        await a.pointAt(input(page, 'org'), cue('organization'));
+        await a.pointAt(input(page, 'phone'), cue('mobile', 'মোবাইল'));
+        await replace(page, a, input(page, 'address1'), 'Shop 5, Market Road', cue('address', 'ঠিকানা'));
+        await replace(page, a, input(page, 'city'), 'Dhaka', cue('city', 'শহর'));
+        await replace(page, a, input(page, 'country'), 'Bangladesh', cue('country', 'দেশ'));
+        await a.pointAt(input(page, 'email'), cue('email', 'ইমেইলটা'));
+        await press(a, button(page, 'Save Changes'), cue('save'));
+        await loginAgain(page, a);
+      },
+      'A3-S04': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Click to upload Logo'), cue('logo', 'লোগো'));
+        await upload(page, a, 'Click to upload Logo', 'shapla-logo.png', cue('click', 'ক্লিক'), cue('upload'));
+        const t = cue('signature', 'সিগনেচারটাও');
+        await upload(page, a, 'Click to upload Signature', 'signature.png', t, t + 1800);
+      },
+      'A3-S05': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Invoice'), cue('invoice'));
+        await a.pointAt(input(page, '04'), cue('prefix'));
+        await replace(page, a, input(page, '04'), 'INV', cue('write', 'ইনভয়েসের'));
+        await replace(page, a, input(page, '06'), 'QT', cue('quotations', 'কোটেশনের'));
+      },
+      'A3-S06': async (page, a, cue) => {
+        await a.pointAt(input(page, '01'), cue('tax'));
+        await a.pointAt(input(page, 'currency'), cue('currency'));
+        await input(page, 'currency').selectOption({ label: 'BDT' });
+        await a.pointAt(input(page, 'unit'), cue('unit'));
+        await input(page, 'unit').selectOption({ label: 'Pcs' });
+        await a.pointAt(input(page, '01'), cue('zero', 'শূন্য'));
+      },
+      'A3-S07': async (page, a, cue) => {
+        await a.pointAt(input(page, 'logostatus'), cue('logo'));
+        await press(a, button(page, 'Save Settings'), cue('save'));
+        await loginAgain(page, a);
+      },
+      'A3-S08': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Document Template'), cue('document'));
+        await a.until(cue('nine', 'নয়টা'));
+        await a.scrollBy(500, 900);
+        await a.clickAt(button(page, 'StyleTwo'), cue('click', 'ক্লিক'));
+        const t = cue('select');
+        await press(a, tab(page, 'Select'), t);
+        if (REHEARSE) await tab(page, 'Cancel').click();
+      },
+      'A3-S09': async () => {},
+    },
+  },
+  // Creates Karim Store, Cotton Panjabi and one invoice. The Clothing category must exist already. A rehearsal
+  // saves nothing: it uses Test Customer, Test Item and INV1, which are on the wide demo account.
+  A4: {
+    start: '/dashboard',
+    login: false,
+    ready: async (page) => {
+      await page.getByText('Collection').first().waitFor();
+      await page.waitForTimeout(1500);
+    },
+    scenes: {
+      'A4-S01': async (page, a, cue) => {
+        await a.clickAt(menuItem(page, 'New Invoice'), cue('new'));
+        await page.waitForURL(/new-invoice/);
+        await shown(page, 'customerName').waitFor();
+      },
+      'A4-S02': async (page, a, cue) => {
+        await a.clickAt(button(page, 'New Partner'), cue('new'));
+        const save = button(page, 'Save Partner');
+        await save.waitFor();
+        await a.typeAt(shown(page, 'name'), 'Karim Store', cue('name', 'নাম'));
+        await a.typeAt(shown(page, 'xemail'), 'karim@example.com', cue('email', 'ইমেইল'));
+        await a.typeAt(shown(page, 'phone'), MOBILE, cue('phone', 'ফোন'));
+        const t = cue('address', 'ঠিকানা');
+        await reveal(a, shown(page, 'address1'));
+        await a.typeAt(shown(page, 'address1'), 'Dhaka', t);
+        await reveal(a, save);
+        await press(a, save, cue('save'));
+        if (REHEARSE) await tab(page, 'Cancel').click();
+        await save.waitFor({ state: 'hidden' });
+      },
+      'A4-S03': async (page, a, cue) => {
+        const [part, full] = REHEARSE ? ['Test', 'Test Customer'] : ['Karim', 'Karim Store'];
+        await a.typeAt(shown(page, 'customerName'), part, cue('name', 'নামটা'));
+        await a.clickAt(page.getByText(full, { exact: true }).last(), cue('choose', 'বেছে'));
+        await a.pointAt(shown(page, 'customerEmail'), cue('email', 'ইমেইল'));
+        await a.pointAt(shown(page, 'customerAddress'), cue('address', 'ঠিকানা'));
+        await a.pointAt(shown(page, 'customerMobileNumber'), cue('mobile', 'মোবাইল'));
+      },
+      'A4-S04': async (page, a, cue) => {
+        await a.clickAt(button(page, 'New Item'), cue('new'));
+        const create = button(page, 'Create Item');
+        await create.waitFor();
+        await a.typeAt(shown(page, 'desc'), 'Cotton Panjabi', cue('name', 'নাম'));
+        await a.pointAt(shown(page, 'xunitsale'), cue('unit'));
+        await shown(page, 'xunitsale').selectOption({ label: 'Pcs' });
+        await a.pointAt(shown(page, 'xtype'), cue('category'));
+        await shown(page, 'xtype').selectOption({ label: 'Clothing' });
+        const t = cue('price', 'দাম');
+        await a.until(t - 1200);
+        await reveal(a, shown(page, 'stdprice'));
+        await setNumber(page, a, shown(page, 'stdprice'), '1200', t);
+        await reveal(a, create);
+        await press(a, create, cue('create'));
+        if (REHEARSE) await tab(page, 'Cancel').click();
+        await create.waitFor({ state: 'hidden' });
+        // Wait by the item line: the next scene names it at once.
+        await a.moveTo(shown(page, 'itemName-0'));
+      },
+      'A4-S05': async (page, a, cue) => {
+        const [part, full] = REHEARSE ? ['Test', 'Test Item'] : ['Cotton', 'Cotton Panjabi'];
+        await a.typeAt(shown(page, 'itemName-0'), part, cue('item', 'পণ্যটা'));
+        await a.clickAt(page.getByText(full, { exact: true }).last(), cue('line', 'বেছে'));
+        await setNumber(page, a, shown(page, 'itemxqty-0'), '2', cue('quantity'));
+        await a.pointAt(shown(page, 'itemPrice-0'), cue('price', 'দামটা'));
+        await a.pointAt(page.locator('button.rounded-full.border-violet-500:visible').first(), cue('plus', 'প্লাস'));
+      },
+      'A4-S06': async (page, a, cue) => {
+        const total = page.getByText(/^Total:/).last();
+        // Total goes to the bottom edge, so that on the wide page the customer's name stays in view too.
+        await a.scrollBy(await total.evaluate((el) => el.getBoundingClientRect().bottom - innerHeight + 50), 900);
+        const numbers = page.locator('input[type=number]:visible');
+        await setNumber(page, a, numbers.nth(-2), '100', cue('discount'));
+        await setNumber(page, a, numbers.nth(-1), '60', cue('shipping'));
+        const t = cue('total', 'মোট');
+        await a.pointAt(total, t);
+        if (phone) {
+          await a.until(t + 1700);
+          await a.moveTo(shown(page, 'customerName'));
+        }
+      },
+      'A4-S07': async (page, a, cue) => {
+        await a.pointAt(shown(page, 'customerName'), cue('name', 'নাম'));
+        await a.pointAt(page.getByText(/^Total:/).last(), cue('total', 'মোট'));
+        await press(a, tab(page, 'Save'), cue('save'));
+        if (REHEARSE) {
+          await page.goto(new URL('/dashboard/invoice/update/INV1', page.url()).href);
+          await button(page, 'Download PDF').waitFor();
+        } else await page.getByText(/Invoice No/).first().waitFor({ timeout: 20000 });
+        const t = cue('number', 'নিজস্ব');
+        await a.until(t - 1500);
+        await a.scrollBy(-(await page.evaluate(() => scrollY)), 700);
+        await a.pointAt(page.getByText(/INV\d+/).first(), t);
+        await a.until(t + 700);
+        await a.moveTo(button(page, 'Download PDF'));
+      },
+      'A4-S08': async (page, a, cue) => {
+        const live = page instanceof Object && typeof page.url() === 'string'; // false in --dry
+        const saved = live && (await chromeDownload(page));
+        await a.clickAt(button(page, 'Download PDF'), cue('download'));
+        const pdf = live && (await openPdf(page, await saved()));
+        await a.until(cue('email', 'ইমেইলে') + 2600);
+        if (!live) return;
+        await pdf.close();
+        await page.bringToFront();
+        await a.moveTo(button(page, 'Download PDF'), 1); // the tab switch moves the pointer
+      },
+      'A4-S09': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'Payment'), cue('payment'));
+      },
+    },
+  },
+  // Creates the Suppliers group and Dhaka Fabrics. Needs Karim Store, which A4 makes. A rehearsal saves nothing.
+  B1: {
+    start: '/dashboard',
+    login: false,
+    ready: async (page) => {
+      await page.getByText('Collection').first().waitFor();
+      await page.waitForTimeout(1500);
+    },
+    scenes: {
+      'B1-S01': async (page, a, cue) => {
+        const t = cue('master');
+        if (phone) await openMenu(page, a, t - 1900, 'Master Data');
+        await a.clickAt(menuItem(page, 'Master Data'), t);
+        await a.clickAt(menuItem(page, 'Partners'), cue('partners'));
+        await page.waitForURL(/customers/);
+        await page.locator('#customer-search').waitFor();
+      },
+      'B1-S02': async (page, a, cue) => {
+        const name = (row) => row.locator('td').nth(3);
+        const rows = page.locator('table tbody tr');
+        await a.pointAt(name(rows.first()), cue('business', 'ব্যবসা'));
+        await a.pointAt(name(rows.nth(1)), cue('buy', 'কেনে'));
+        await a.pointAt(name(rows.last()), cue('people', 'যাদের'));
+      },
+      'B1-S03': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Add Partner'), cue('add'));
+        await button(page, 'Create Partner').waitFor();
+        await a.typeAt(shown(page, 'name'), process.env.PARTNER || 'Dhaka Fabrics', cue('name', 'নাম'));
+        await a.typeAt(shown(page, 'phone'), MOBILE, cue('phone', 'ফোন'));
+        await a.typeAt(shown(page, 'email'), process.env.PARTNER_EMAIL || 'fabrics@example.com', cue('email', 'ইমেইল'));
+        await a.pointAt(page.getByText('*', { exact: true }).last().or(shown(page, 'name')).first(), cue('red', 'লাল'));
+        await a.pointAt(shown(page, 'phone'), cue('phone', 'ফোন'));
+        await a.pointAt(shown(page, 'email'), cue('email', 'ইমেইল'));
+      },
+      'B1-S04': async (page, a, cue) => {
+        await a.clickAt(tab(page, '\\+?\\s*Add New'), cue('add'));
+        const group = shown(page, 'grup');
+        await a.typeAt(group, 'Suppliers', cue('suppliers'));
+        const v = cue('vip');
+        // GROUP_SAVED: the account has the group from an earlier take, so it isn't made twice.
+        if (process.env.GROUP_SAVED) await a.pointAt(button(page, 'Save Group'), v + 900);
+        else await press(a, button(page, 'Save Group'), v + 900);
+        // The box stays open after saving; its x closes it.
+        await a.clickAt(group.locator('xpath=ancestor::div[contains(@class,"fixed")][1]//button').first(), v + 2900);
+        await group.waitFor({ state: 'hidden' });
+        await a.pointAt(shown(page, 'xgroupid'), cue('sms'));
+        await shown(page, 'xgroupid').selectOption({ label: REHEARSE ? 'Newsletter Subscribers' : 'Suppliers' }, { timeout: 3000 })
+          .catch(() => console.log('  ! the new group is not in the list; the partner is saved without one'));
+      },
+      'B1-S05': async (page, a, cue) => {
+        const address = cue('address', 'ঠিকানা');
+        await reveal(a, shown(page, 'xadd1'));
+        await a.typeAt(shown(page, 'xadd1'), 'Islampur, Dhaka', address);
+        const t = cue('photo', 'ছবি');
+        await reveal(a, page.getByText('Upload Image').last());
+        await a.pointAt(page.getByText('Upload Image').last(), t);
+        const create = button(page, 'Create Partner');
+        await press(a, create, cue('create'));
+        if (REHEARSE) await tab(page, 'Cancel').click();
+        await create.waitFor({ state: 'hidden' });
+        await a.pointAt(page.locator('table tbody tr').first().locator('td').nth(3), cue('list', 'তালিকায়'));
+      },
+      'B1-S06': async (page, a, cue) => {
+        await a.typeAt(page.locator('#customer-search'), 'Karim', cue('name', 'নাম'));
+        const t = cue('eye', 'চোখের');
+        await a.until(t - 1700);
+        await slideTable(page);
+        await a.pointAt(page.getByTitle('View Details').first(), t);
+        await a.clickAt(page.getByTitle('Update Info.').first(), cue('pencil', 'পেন্সিল'));
+        await page.waitForURL(/customers\/up/);
+        await shown(page, 'name').waitFor();
+        await a.pointAt(shown(page, 'phone'), cue('number', 'নম্বর'));
+      },
+      'B1-S07': async (page, a, cue) => {
+        const t = cue('next', 'এরপর');
+        if (phone) {
+          await openMenu(page, a, t - 300, 'Master Data');
+          if (!(await menuItem(page, 'Items').isVisible())) await a.clickAt(menuItem(page, 'Master Data'), t + 700);
+        }
+        await a.pointAt(menuItem(page, 'Items'), t + (phone ? 1900 : 900));
+      },
+    },
+  },
+  // Creates Cotton Shirt. A rehearsal saves nothing and searches for Cotton Panjabi, which A4 makes.
+  B2: {
+    start: '/dashboard',
+    login: false,
+    ready: async (page) => {
+      await page.getByText('Collection').first().waitFor();
+      await page.waitForTimeout(1500);
+    },
+    scenes: {
+      'B2-S01': async (page, a, cue) => {
+        const t = cue('master');
+        if (phone) await openMenu(page, a, t - 1900, 'Master Data');
+        await a.clickAt(menuItem(page, 'Master Data'), t);
+        await a.clickAt(menuItem(page, 'Items'), cue('items'));
+        await page.waitForURL(/dashboard\/item/);
+        await page.locator('#data-search').waitFor();
+        await page.waitForTimeout(500);
+        await a.moveTo(menuItem(page, 'New Item')); // the next scene clicks it at once
+      },
+      'B2-S02': async (page, a, cue) => {
+        await a.clickAt(menuItem(page, 'New Item'), cue('new'));
+        await page.waitForURL(/item\/add/);
+        await shown(page, 'desc').waitFor();
+        await a.typeAt(shown(page, 'desc'), 'Cotton Shirt', cue('name', 'নামটাই'));
+        await a.typeAt(shown(page, 'xlongdesc'), 'Soft cotton, short sleeves', cue('description', 'বর্ণনা'));
+      },
+      'B2-S03': async (page, a, cue) => {
+        const unit = shown(page, 'xunitsale');
+        await aboveBar(a, unit);
+        await a.pointAt(unit, cue('unit', 'একক'));
+        await a.until(cue('piece', 'পিস'));
+        await unit.selectOption({ label: 'Pcs' });
+        await a.pointAt(page.getByText('Add New SKU').first(), cue('add'));
+      },
+      'B2-S04': async (page, a, cue) => {
+        const type = shown(page, 'xtype');
+        await aboveBar(a, shown(page, 'xcategory'));
+        await a.pointAt(type, cue('item'));
+        await a.until(cue('goods', 'পণ্য'));
+        await type.selectOption({ label: 'goods' });
+        const t = cue('service', 'সার্ভিস');
+        await a.until(t);
+        await type.selectOption({ label: 'service' });
+        const c = cue('category');
+        await a.until(Math.max(t + 900, c - 1500));
+        await type.selectOption({ label: 'goods' });
+        await a.pointAt(shown(page, 'xcategory'), c);
+        await shown(page, 'xcategory').selectOption({ label: 'Clothing' });
+      },
+      'B2-S05': async (page, a, cue) => {
+        await aboveBar(a, shown(page, 'stdprice'));
+        await setNumber(page, a, shown(page, 'stdcost'), '800', cue('cost'));
+        await setNumber(page, a, shown(page, 'xmrp'), '1300', cue('mrp'));
+        await setNumber(page, a, shown(page, 'stdprice'), '1200', cue('item'));
+        await a.pointAt(shown(page, 'stdcost'), cue('cost'));
+      },
+      'B2-S06': async (page, a, cue) => {
+        const t = cue('photo', 'ছবি');
+        await aboveBar(a, page.getByText('browse files').first());
+        const chosen = page.waitForEvent('filechooser');
+        await a.clickAt(page.getByText('browse files').first(), t);
+        await (await chosen).setFiles(require('path').join(__dirname, 'assets', 'cotton-shirt.png'));
+        const p = cue('preview');
+        await a.until(p - 1400);
+        await aboveBar(a, page.getByText('Sales Price').last());
+        await a.pointAt(page.getByText('Product Preview').first(), p);
+        await press(a, tab(page, 'Save'), cue('save'));
+        const list = () => page.goto(new URL('/dashboard/item', page.url()).href);
+        if (REHEARSE) await list();
+        else {
+          await page.getByText(/success|info\. added/i).first().waitFor({ timeout: 6000 }).catch(() => console.log('  ! no success message after Save'));
+          await page.waitForURL(/dashboard\/item\/?$/, { timeout: 2500 }).catch(list);
+        }
+        await page.locator('#data-search').waitFor();
+      },
+      'B2-S07': async (page, a, cue) => {
+        await a.typeAt(page.locator('#data-search'), REHEARSE ? 'Panjabi' : 'Shirt', cue('item', 'পণ্য'));
+        const cell = (n) => page.locator('table tbody tr').first().locator('td').nth(n);
+        await a.pointAt(cell(4), cue('code', 'কোড'));
+        const t = cue('stock', 'স্টক');
+        await a.until(t - 1500);
+        await slideTable(page);
+        await a.pointAt(cell(7), t);
+        await a.clickAt(page.locator('table tbody a[href*="/item/update/"]').first(), cue('edit', 'এডিট'));
+        await page.waitForURL(/item\/update/);
+        const price = shown(page, 'stdprice');
+        await price.waitFor();
+        await aboveBar(a, price);
+        await a.pointAt(price, cue('update', 'নতুন'));
+      },
+      'B2-S08': async (page, a, cue) => {
+        const t = cue('invoice', 'ইনভয়েস');
+        if (phone) await openMenu(page, a, t - 1500, 'Invoice');
+        await a.pointAt(menuItem(page, 'Invoice'), t);
+      },
+    },
+  },
+  // Creates the job Eid Collection and one invoice in it. Needs Karim Store and Cotton Shirt (A4, B2).
+  // A rehearsal saves nothing and uses Test Job.
+  B3: {
+    start: '/dashboard',
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'B3-S01': async (page, a, cue) => {
+        const t = cue('master');
+        if (phone) await openMenu(page, a, t - 1900, 'Master Data');
+        await a.clickAt(menuItem(page, 'Master Data'), t);
+        await a.clickAt(menuItem(page, 'Job'), cue('job'));
+        await tab(page, 'New Job').waitFor();
+        await a.moveTo(tab(page, 'New Job')); // the next scene clicks it at once
+      },
+      'B3-S02': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'New Job'), cue('new'));
+        await shown(page, 'name').waitFor();
+        await a.typeAt(shown(page, 'name'), 'Eid Collection', cue('name', 'নাম'));
+        await a.typeAt(shown(page, 'description'), 'Panjabi for Eid', cue('description', 'বর্ণনা'));
+        await a.pointAt(page.getByText('browse files').last(), cue('picture', 'ছবি'));
+      },
+      'B3-S03': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Active', { exact: true }).last(), cue('active'));
+        await press(a, tab(page, 'Create Job'), cue('create'));
+        if (!REHEARSE) await a.wait(() => page.getByText('Eid Collection', { exact: true }).last().waitFor({ timeout: 15000 }));
+        if (phone) await openMenu(page, a, 0, 'Invoice');
+        else await a.moveTo(menuItem(page, 'Invoice'));
+      },
+      'B3-S04': async (page, a, cue) => {
+        await menuTo(page, a, 'Invoice', 'Create Invoice', cue('invoice', 'ইনভয়েস'));
+        await a.wait(() => shown(page, 'customerName').waitFor());
+        const job = page.locator('select:visible').filter({ has: page.locator('option', { hasText: 'Select Job' }) }).first();
+        const live = isLive(page);
+        if (live) await job.locator('option').nth(1).waitFor({ state: 'attached' });
+        await a.pointAt(job, cue('select'));
+        await a.until(cue('choose', 'বেছে'));
+        await job.selectOption({ label: REHEARSE ? 'Test Job' : 'Eid Collection' });
+        const save = tab(page, 'Save');
+        const t = cue('save', 'সেভ');
+        // The narration skips the rest of the form, so the take does too: this stretch is cut out.
+        if (live) {
+          await a.until(t - 1500);
+          await a.skip(async () => {
+            await pick(page, 'customerName', 'Karim', 'Karim Store');
+            await pick(page, 'itemName-0', 'Cotton', REHEARSE ? 'Cotton Panjabi' : 'Cotton Shirt');
+            await save.scrollIntoViewIfNeeded();
+            await page.waitForTimeout(500);
+          });
+        }
+        await press(a, save, t + 300);
+        if (!REHEARSE) await a.wait(() => page.getByText(/invoice created/i).first().waitFor({ timeout: 15000 }));
+      },
+      'B3-S05': async (page, a, cue) => {
+        if (isLive(page)) await a.scrollBy(-(await page.evaluate(() => scrollY)), 700);
+        await a.pointAt(tab(page, 'New Job'), cue('job') + 700);
+        await a.clickAt(tab(page, 'New Job'), cue('new'));
+        await page.getByText('Create New Job').first().waitFor();
+      },
+      'B3-S06': async (page, a, cue) => {
+        const box = page.locator('div').filter({ has: page.getByText('Create New Job') }).filter({ has: page.locator('button') }).last();
+        await a.clickAt(box.locator('button').first(), 0);
+        await page.getByText('Create New Job').first().waitFor({ state: 'hidden' });
+        const t = cue('reports');
+        await menuTo(page, a, 'Reports', 'Job Reports', Math.max(cue('job'), t + 1300));
+        const job = page.locator('select:visible').first();
+        if (isLive(page)) await a.wait(() => job.locator('option').nth(1).waitFor({ state: 'attached' }));
+        await a.pointAt(job, cue('choose', 'বেছে'));
+        await job.selectOption({ label: REHEARSE ? 'Test Job' : 'Eid Collection' });
+        await a.pointAt(page.locator('input:visible').nth(-2), cue('dates', 'তারিখ'));
+        await a.pointAt(page.getByText(/invoice \/ credit note/i).first(), cue('invoices', 'ইনভয়েস'));
+        await a.pointAt(page.getByText(/^expense$/i).last(), cue('expenses', 'খরচ'));
+        await a.pointAt(page.getByText(/net profit/i).last(), cue('profit', 'লাভ'));
+      },
+      'B3-S07': async (page, a, cue) => {
+        const t = cue('quotation', 'কোটেশন');
+        if (phone) await openMenu(page, a, t - 4200, 'Quotation');
+        else await a.until(t - 3200);
+        await a.moveTo(menuItem(page, 'Job Reports')); // over the menu, to scroll it back up
+        await a.scrollBy(-900, 700);
+        await a.pointAt(menuItem(page, 'Quotation'), t);
+      },
+    },
+  },
+  // Creates one quotation for Karim Store and its invoice. A rehearsal saves nothing.
+  C1: {
+    start: '/dashboard',
+    startAt: { 'C1-S07': '/dashboard/quotation' },
+    readyAt: {
+      'C1-S07': async (page) => {
+        await page.getByText(/QT\d+/).first().waitFor();
+        // C3 has since paid this invoice. Show its row as it was when C1 was made; nothing is saved.
+        await page.evaluate(() => {
+          const leaf = (td) => { let e = td; while (e.firstElementChild) e = e.firstElementChild; return e; };
+          const fix = () => {
+            const rows = [...document.querySelectorAll('table tbody tr')];
+            const row = rows.find((r) => /INV\d+/.test(r.innerText) && /Karim Store/.test(r.innerText) && r.cells[8]?.innerText.trim() === '12000.00');
+            const unpaid = rows.find((r) => r.cells[6]?.innerText.trim() === 'Unpaid');
+            if (!row || !unpaid || row.cells[6].innerText.trim() !== 'Paid') return;
+            const status = leaf(row.cells[6]);
+            status.className = leaf(unpaid.cells[6]).className;
+            status.textContent = 'Unpaid';
+            leaf(row.cells[7]).textContent = '12000.00';
+          };
+          new MutationObserver(fix).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+        });
+        await input(page, 'date-search-from').fill(new Date(Date.now() - 28 * 864e5).toISOString().slice(0, 10));
+        await page.waitForTimeout(2500);
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.mouse.move(800, 600);
+        await page.mouse.wheel(0, 400);
+        await page.waitForTimeout(400);
+        await page.mouse.wheel(0, -31); // the take before stood this far from the bottom
+        await page.waitForTimeout(400);
+        const b = await menuItem(page, 'Invoice').boundingBox();
+        const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        await page.mouse.move(at.x, at.y);
+        await page.waitForTimeout(300);
+        return at;
+      },
+    },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'C1-S01': async (page, a, cue) => {
+        await a.clickAt(menuItem(page, 'New Quotation'), cue('new'));
+        await page.waitForURL(/new-quotation/);
+        await shown(page, 'customerName').waitFor();
+        await a.moveTo(shown(page, 'customerName')); // the next scene names it at once
+      },
+      'C1-S02': async (page, a, cue) => {
+        await a.typeAt(shown(page, 'customerName'), 'Karim', cue('customer', 'কাস্টমার'));
+        await a.clickAt(page.getByText('Karim Store', { exact: true }).last(), 0);
+        await a.typeAt(shown(page, 'itemName-0'), 'Cotton', cue('item', 'পণ্য'));
+        await a.clickAt(page.getByText('Cotton Panjabi', { exact: true }).last(), 0);
+        await setNumber(page, a, shown(page, 'itemxqty-0'), '10', cue('quantity'));
+        await a.pointAt(shown(page, 'itemPrice-0'), cue('price', 'দাম'));
+      },
+      'C1-S03': async (page, a, cue) => {
+        const terms = page.locator('select:visible').filter({ has: page.locator('option', { hasText: 'Choose Terms' }) }).first();
+        await a.pointAt(terms, cue('terms'));
+        await a.until(cue('choose', 'বেছে'));
+        await terms.selectOption({ label: 'Default Terms & Conditions' });
+        await a.pointAt(page.getByText(/quotation is valid for/i).last(), cue('valid', 'কতদিন'));
+        const t = cue('payment', 'টাকা');
+        await a.pointAt(page.getByText(/payment terms/i).last(), t);
+        await a.until(t + 2200);
+        await a.moveTo(tab(page, 'Save')); // the next scene clicks it at once
+      },
+      'C1-S04': async (page, a, cue) => {
+        await press(a, tab(page, 'Save'), cue('save'));
+        if (REHEARSE) return;
+        await a.wait(() => tab(page, 'Download PDF').waitFor({ timeout: 20000 }));
+        await a.pointAt(tab(page, 'Download PDF'), cue('download'));
+      },
+      'C1-S05': async (page, a, cue) => {
+        await menuTo(page, a, 'Quotation', 'Quotation List', cue('quotation'));
+        const row = page.locator('table tbody tr').first();
+        await a.wait(() => row.getByText(/QT\d+/).first().waitFor());
+        await a.pointAt(row.getByText(/QT\d+/).first(), cue('quotation', 'কোটেশনটা'));
+        await a.pointAt(input(page, 'date-search-from'), cue('yesterday', 'গতকাল'));
+        await a.pointAt(input(page, 'date-search-to'), cue('today', 'আজকের'));
+        const from = input(page, 'date-search-from');
+        const t = cue('from');
+        await a.pointAt(from, t);
+        await a.until(t + 1000);
+        await from.fill(new Date(Date.now() - 28 * 864e5).toISOString().slice(0, 10));
+        await a.pointAt(row.getByText(/QT\d+/).first(), cue('older', 'পুরোনোগুলোও'));
+      },
+      'C1-S06': async (page, a, cue) => {
+        const row = page.locator('table tbody tr').first();
+        if (isLive(page) && !REHEARSE && !/Karim Store/.test(await row.innerText())) throw new Error('the first quotation is not the new one');
+        await slideTable(page);
+        await a.clickAt(row.locator('button').first(), cue('three', 'তিনটা'));
+        await press(a, tab(page, 'Create Invoice'), cue('create'));
+        const t = cue('items', 'পণ্য');
+        if (!REHEARSE) await a.wait(() => page.getByText(/invoice created/i).first().waitFor({ timeout: 15000 }));
+        await a.clickAt(row.locator('button').first(), t); // the open menu would swallow the next click on the page
+        await a.until(cue('prices', 'সব'));
+        if (phone) await openMenu(page, a, 0, 'Invoice');
+        else await a.moveTo(menuItem(page, 'Invoice')); // the next scene opens it at once
+      },
+      'C1-S07': async (page, a, cue) => {
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('invoice') + 1300);
+        const row = page.locator('table tbody tr').first();
+        await a.wait(() => row.getByText(/INV\d+/).first().waitFor());
+        await a.pointAt(row.getByText(/INV\d+/).first(), cue('there', 'সেখানে'));
+        const t = cue('payment', 'টাকা');
+        await a.until(t - 1500);
+        await slideTable(page);
+        await a.pointAt(row.locator('td').nth(7), t);
+      },
+    },
+  },
+  // Duplicates Karim Store's 1200 invoice and puts a monthly schedule on the copy. A rehearsal saves neither.
+  C2: {
+    start: '/dashboard',
+    startAt: { 'C2-S07': '/dashboard/invoice/update/INV7' }, // the wide test copy, for a rehearsal of the last scene
+    readyAt: { 'C2-S07': async (page) => void (await menuItem(page, 'Duplicate').waitFor()) },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'C2-S01': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'New Invoice'), cue('typing', 'লিখছেন'));
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('list') + 300);
+        await a.wait(() => repeatRow(page).waitFor());
+      },
+      'C2-S02': async (page, a, cue) => {
+        const row = repeatRow(page);
+        if (isLive(page) && !/Unpaid 1200\.00 1200\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('that is not the unpaid 1200 invoice');
+        await a.pointAt(row.getByText(/INV\d+/).first(), cue('invoice', 'ইনভয়েসটা'));
+        const t = cue('three', 'তিনটা');
+        await a.until(t - 1500);
+        await slideTable(page);
+        await a.clickAt(row.locator('button').first(), t);
+        await a.clickAt(tab(page, 'View Invoice'), cue('view'));
+        await a.wait(async () => {
+          await page.waitForURL(/invoice\/update\/INV\d+/);
+          await menuItem(page, 'Duplicate').waitFor();
+          await page.waitForFunction(() => [...document.querySelectorAll('#customerName')].some((e) => e.value === 'Karim Store'));
+        });
+      },
+      'C2-S03': async (page, a, cue) => {
+        const old = page.url();
+        await press(a, menuItem(page, 'Duplicate'), cue('duplicate'));
+        if (!REHEARSE) await a.wait(async () => {
+          await page.waitForURL((u) => /invoice\/update\/INV\d+/.test(u) && String(u) !== old, { timeout: 15000 });
+          await page.waitForFunction((n) => document.body.innerText.includes(`#${n}`) && [...document.querySelectorAll('#customerName')].some((e) => e.value === 'Karim Store'), page.url().match(/INV\d+/)[0]);
+        });
+        await a.pointAt(page.getByText(/Inv-No/).first(), cue('number', 'নম্বরসহ'));
+        await a.pointAt(shown(page, 'customerName'), cue('customer', 'কাস্টমার'));
+        await a.pointAt(shown(page, 'itemName-0'), cue('items', 'পণ্য'));
+      },
+      'C2-S04': async (page, a, cue) => {
+        const open = tab(page, 'Recurring Invoice');
+        await a.clickAt(open, cue('recurring'));
+        const box = repeatBox(page);
+        await box.waitFor();
+        await a.clickAt(box.locator('input[type=checkbox]').first(), cue('enable'));
+        await a.pointAt(box.locator('select').first(), cue('frequency'));
+      },
+      'C2-S05': async (page, a, cue) => {
+        const box = repeatBox(page);
+        await a.pointAt(box.locator('input[type=number]').first(), cue('interval'));
+        const start = box.locator('input[type=date]').first();
+        const t = cue('start');
+        await a.pointAt(start, t);
+        await a.until(t + 700);
+        const d = new Date();
+        const first = new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 1)).toISOString().slice(0, 10);
+        await start.fill(first);
+        await a.pointAt(box.locator('input[type=date]').nth(1), cue('end'));
+        if (isLive(page)) {
+          const ticks = await box.locator('input[type=checkbox]').evaluateAll((els) => els.map((e) => e.checked).join());
+          if (ticks !== 'true,false' || (await start.inputValue()) !== first) throw new Error(`the schedule is not as planned (${ticks}); Auto Send must stay off`);
+        }
+        await a.until(cue('empty', 'খালি') + 700);
+        await a.moveTo(tab(page, 'Done')); // the next scene clicks it at once
+      },
+      'C2-S06': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Done'), cue('done'));
+        await press(a, menuItem(page, 'Update'), cue('update'));
+        if (!REHEARSE) await a.wait(() => page.getByText(/successfully updated/i).first().waitFor({ timeout: 15000 }));
+        await a.until(cue('schedule', 'সময়সূচিও') + 900);
+        if (phone) await openMenu(page, a, 0, 'Invoice');
+        else await a.moveTo(menuItem(page, 'Invoice'));
+      },
+      'C2-S07': async (page, a, cue) => {
+        const made = isLive(page) && page.url().match(/INV\d+/)?.[0];
+        await menuTo(page, a, 'Invoice', 'Recurring Invoices', cue('recurring') + 500);
+        await a.wait(async () => {
+          await page.waitForURL(/invoice\/recurring/);
+          await page.getByText(/Every \d+ monthly|No recurring invoices/i).first().waitFor();
+        });
+        const rows = page.locator('table tbody tr');
+        const row = REHEARSE || !made ? rows.first() : rows.filter({ hasText: new RegExp(`${made}(?!\\d)`) }).first();
+        if (isLive(page) && (await rows.first().locator('td').count()) < 5) return a.pointAt(rows.first(), cue('next')); // a rehearsal with no schedule yet
+        const next = cue('next');
+        await a.until(next - 700);
+        await row.locator('td').nth(3).evaluate((el) => {
+          let p = el.parentElement;
+          while (p && !(p.scrollWidth > p.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(p).overflowX))) p = p.parentElement;
+          p?.scrollBy({ left: el.getBoundingClientRect().left - p.getBoundingClientRect().left - 20, behavior: 'smooth' });
+        });
+        await page.waitForTimeout(400);
+        await a.pointAt(row.locator('td').nth(3), next);
+        await a.pointAt(row.locator('td').nth(4), cue('status'));
+      },
+    },
+  },
+  // Records two payments on Karim Store's newest invoice, which C1 makes. A rehearsal records nothing.
+  C3: {
+    start: '/dashboard',
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'C3-S01': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Outstanding receivables').first(), cue('half', 'অর্ধেক'));
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('invoice') + 300);
+        await a.wait(() => karimRow(page).waitFor());
+      },
+      'C3-S02': async (page, a, cue) => {
+        const row = karimRow(page);
+        if (isLive(page) && !REHEARSE && !/Unpaid 12000\.00 12000\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error("the first Karim Store invoice is not C1's");
+        await a.pointAt(row.getByText(/INV\d+/).first(), cue('invoice', 'ইনভয়েসটা'));
+        const t = cue('unpaid');
+        await a.until(t - 1500);
+        await slideTable(page);
+        await a.pointAt(row.locator('td').nth(6), t);
+        await a.pointAt(row.locator('td').nth(7), cue('due', 'বাকি'));
+        await a.clickAt(row.locator('button').first(), cue('three', 'তিনটা'));
+        await a.clickAt(tab(page, 'Payment'), cue('payment'));
+        await page.getByText('Remaining Amount').waitFor();
+      },
+      'C3-S03': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total Amount', { exact: true }).last(), cue('total', 'মোট'));
+        await a.pointAt(page.getByText('Already Received').last(), cue('received', 'পেয়েছেন'));
+        await a.pointAt(page.getByText('Remaining Amount').last(), cue('due', 'বাকি'));
+      },
+      'C3-S04': async (page, a, cue) => {
+        const box = payBox(page);
+        await a.pointAt(box.locator('input').first(), cue('date', 'তারিখটা'));
+        const method = box.locator('select').first();
+        await a.pointAt(method, cue('method'));
+        await a.until(cue('cash'));
+        await method.selectOption({ label: 'Cash' });
+        await a.pointAt(page.getByText(/New Method/).last(), cue('new'));
+      },
+      'C3-S05': async (page, a, cue) => {
+        const amount = page.getByPlaceholder(/Enter amount/);
+        await a.pointAt(amount, cue('full', 'পুরো'));
+        await setNumber(page, a, amount, REHEARSE ? '1000' : '5000', cue('change', 'যত'));
+        await press(a, tab(page, 'Receive Payment'), cue('then', 'receive'));
+        if (REHEARSE) await closePayment(page);
+        await a.wait(() => page.getByText('Remaining Amount').waitFor({ state: 'hidden', timeout: 15000 }));
+        // The row's menu is still open behind the window.
+        if (isLive(page) && (await tab(page, 'Payment').isVisible())) await a.clickAt(karimRow(page).locator('button').first(), 0);
+      },
+      'C3-S06': async (page, a, cue) => {
+        const row = karimRow(page);
+        await slideTable(page);
+        await a.pointAt(row.locator('td').nth(7), cue('due', 'পরিমাণ'));
+        await a.clickAt(row.locator('button').first(), cue('rest', 'বাকি'));
+        await a.clickAt(tab(page, 'Payment'), 0);
+        await page.getByText('Remaining Amount').waitFor();
+        const method = payBox(page).locator('select').first();
+        await a.moveTo(method, 500);
+        await method.selectOption({ label: 'Cash' });
+        await press(a, tab(page, 'Receive Payment'), 0);
+        if (REHEARSE) await closePayment(page);
+        await a.wait(async () => {
+          await page.getByText('Remaining Amount').waitFor({ state: 'hidden', timeout: 15000 });
+          if (!REHEARSE) await row.getByText('Paid', { exact: true }).waitFor({ timeout: 8000 }).catch(() => console.log('  ! the row does not say Paid'));
+        });
+        if (isLive(page) && (await tab(page, 'Payment').isVisible())) await a.clickAt(row.locator('button').first(), 0); // as in S05
+        await slideTable(page);
+        await a.pointAt(row.locator('td').nth(7), cue('zero', 'শূন্য'));
+        await a.pointAt(row.locator('td').nth(6), cue('paid'));
+      },
+      'C3-S07': async (page, a, cue) => {
+        const t = cue('dashboard');
+        if (phone) await openMenu(page, a, t - 1500, 'Dashboard');
+        await a.clickAt(menuItem(page, 'Dashboard'), t);
+        const view = page.locator('a:visible', { hasText: 'View Collections' }).first();
+        await a.wait(() => view.waitFor());
+        await a.clickAt(view, cue('view') + 700);
+        await page.waitForURL(/collections/);
+        const row = page.locator('table tbody tr').filter({ hasText: /COL\d+/ }).first();
+        await a.wait(() => row.waitFor());
+        await a.pointAt(row.getByText(/COL\d+/).first(), cue('payment', 'পেমেন্ট'));
+        const total = cue('total', 'মোট');
+        await a.until(total - 1400);
+        await slideTable(page);
+        await a.pointAt(page.locator('table tr').filter({ hasText: 'Total' }).last().getByText(/^\s*[\d,]+\.\d\d\s*$/).last(), total);
+      },
+    },
+  },
+  // Splits Karim Store's 1200 invoice into three installments and receives the first. A rehearsal saves nothing.
+  C4: {
+    start: '/dashboard',
+    startAt: { 'C4-S07': '/dashboard/installment' },
+    readyAt: {
+      'C4-S07': async (page) => {
+        const cell = planRow(page).locator('td').nth(4);
+        await cell.waitFor();
+        await page.waitForTimeout(1500);
+        await page.mouse.move(200, 400);
+        await page.mouse.wheel(0, Math.round((await page.evaluate(() => innerWidth)) * 0.1124)); // as far as the scene before leaves it
+        await page.waitForTimeout(500);
+        const b = await cell.boundingBox();
+        const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        await page.mouse.move(at.x, at.y);
+        return at;
+      },
+    },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'C4-S01': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Outstanding receivables').first(), cue('pay', 'টাকা'));
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('list') + 300);
+        await a.wait(() => repeatRow(page).waitFor());
+      },
+      'C4-S02': async (page, a, cue) => {
+        const row = repeatRow(page);
+        if (isLive(page) && !/Unpaid 1200\.00 1200\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('that is not the unpaid 1200 invoice');
+        await a.pointAt(row.getByText(/INV\d+/).first(), cue('invoice', 'ইনভয়েসটা'));
+        const t = cue('three', 'তিনটা');
+        await a.until(t - 1200);
+        await slideTable(page);
+        await a.clickAt(row.locator('button').first(), t);
+        await a.clickAt(tab(page, 'View Invoice'), cue('view'));
+        const open = page.locator('button:visible').filter({ hasText: /^\s*Installment\s*$/ }).first();
+        await a.wait(async () => {
+          await page.waitForURL(/invoice\/update\/INV\d+/);
+          await open.waitFor();
+          await page.waitForFunction(() => [...document.querySelectorAll('#customerName')].some((e) => e.value === 'Karim Store'));
+        });
+        await a.clickAt(open, cue('installment'));
+        const box = planBox(page);
+        await a.wait(() => box.getByText('Karim Store').first().waitFor().then(() => page.waitForTimeout(500)));
+        if (isLive(page) && !/Karim Store[\s\S]*PENDING\s*\( 0 \)/i.test(await box.innerText())) throw new Error(`this invoice already has installments: ${(await box.innerText()).replace(/\s+/g, ' ').slice(0, 400)}`);
+      },
+      'C4-S03': async (page, a, cue) => {
+        await a.pointAt(page.locator('#date-picker'), cue('date', 'তারিখ'));
+        await replace(page, a, page.locator('#installment-amount'), '400', cue('amount', 'পরিমাণ'));
+        await addInstallment(page, a, cue('create'), 0, 1);
+      },
+      'C4-S04': async (page, a, cue) => {
+        const date = page.locator('#date-picker'), amount = page.locator('#installment-amount');
+        await a.clickAt(date, cue('next', 'পরের') + 900);
+        await a.clickAt(page.locator('.react-datepicker__navigation--next'), 0);
+        await a.clickAt(page.locator(`.react-datepicker__day--${String(monthsOn(1).getDate()).padStart(3, '0')}:not(.react-datepicker__day--outside-month)`).first(), 0);
+        await replace(page, a, amount, '400', cue('amount', 'পরিমাণ'));
+        await addInstallment(page, a, cue('create'), 1, 2);
+        await a.clickAt(date, cue('last', 'শেষ'));
+        await date.fill(dmy(monthsOn(2)));
+        await page.keyboard.press('Tab');
+        await replace(page, a, amount, '400', 0);
+        await addInstallment(page, a, 0, 2, 3);
+      },
+      'C4-S05': async (page, a, cue) => {
+        const box = planBox(page);
+        const rows = box.locator('table tbody tr');
+        if (isLive(page) && !REHEARSE && (await rows.count()) !== 3) throw new Error('there should be three installments');
+        await reveal(a, rows.last());
+        await a.pointAt(rows.first().locator('td').first(), cue('installment', 'কিস্তির'));
+        if (!REHEARSE) await a.pointAt(rows.last().locator('td').nth(1), cue('date', 'তারিখ') + 500);
+        await a.pointAt(box.getByText(/^\s*pending\s*$/i).first(), cue('pending'));
+        await a.pointAt(box.getByText(/^\s*due amount\s*$/i).first(), cue('due', 'বাকি'));
+        await a.until(cue('left', 'বাদ') + (phone ? -1300 : 200));
+        // The x: the one button without words at the top. The others like it delete an installment.
+        const x = box.locator('button').filter({ hasText: /^\s*$/ }).first();
+        if (isLive(page)) {
+          const b = await x.boundingBox(), t = await box.getByText('Create installment schedule').boundingBox();
+          if (!(b.y < t.y)) throw new Error('that button is not the x');
+        }
+        await a.clickAt(x, 0);
+        if (!phone) await a.moveTo(menuItem(page, 'Invoice'));
+      },
+      'C4-S06': async (page, a, cue) => {
+        // The invoice page has buttons with the same word, so the menu's link is found by its address.
+        const link = page.locator('a[href$="/dashboard/installment"]:visible').first();
+        const t = cue('installment');
+        if (phone) await openMenu(page, a, 0, 'Invoice');
+        if (isLive(page) && !(await link.isVisible())) await a.clickAt(menuItem(page, 'Invoice'), t - 900);
+        await a.clickAt(link, t);
+        const rows = page.locator('table tbody tr');
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/installment/);
+          await page.getByText(/^\s*INV\d+\s*$|No data found/).first().waitFor();
+        });
+        await a.pointAt(input(page, 'installment-date-to'), cue('today', 'আজকের'));
+        if (isLive(page) && REHEARSE && !(await rows.filter({ hasText: /INV\d+/ }).count())) return;
+        const row = planRow(page);
+        await a.pointAt(row.locator('td').nth(2), cue('who', 'কে'));
+        await a.pointAt(row.locator('td').nth(4), cue('much', 'কত'));
+      },
+      'C4-S07': async (page, a, cue) => {
+        const row = planRow(page);
+        if (isLive(page) && REHEARSE && !(await row.count())) return;
+        await slideTable(page);
+        await page.waitForTimeout(400); // aim once it has stopped sliding
+        await a.clickAt(row.locator('[title="Installment Schedule"]').first(), cue('eye', 'চোখের'));
+        const box = planBox(page);
+        await a.wait(() => box.waitFor());
+        const today = box.locator('table tbody tr').filter({ hasText: dmy(new Date()) }).first();
+        await a.wait(() => today.waitFor().then(() => page.waitForTimeout(300)));
+        if (!REHEARSE && isLive(page) && !/Karim Store[\s\S]*PAID\s*\( 0 \)[\s\S]*PENDING\s*\( 3 \)/i.test(await box.innerText())) throw new Error('the plan is not three unpaid installments');
+        await a.moveTo(box.getByText(/^\s*due amount\s*$/i).first(), 350); // the wheel scrolls the window only with the cursor over it
+        await reveal(a, today);
+        await slideTable(page, box);
+        await page.waitForTimeout(350);
+        const receive = today.getByText('Receive', { exact: true });
+        if (isLive(page) && REHEARSE && !(await receive.count())) return; // the test installment is already received
+        if (isLive(page) && !(await receive.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }))) throw new Error('Receive is not in view'); // a click beside the window closes it
+        // The bin beside it deletes: aim only once the table has stopped, and click only with the cursor on Receive.
+        for (let x = null, i = 0; isLive(page) && i < 30; i++) {
+          const now = (await receive.boundingBox())?.x;
+          if (now === x) break;
+          x = now;
+          await page.waitForTimeout(100);
+        }
+        await a.pointAt(receive, cue('receive'));
+        if (isLive(page) && !(await receive.evaluate((el) => el.matches(':hover') || !!el.closest('button')?.matches(':hover')))) throw new Error('the cursor is not on Receive; not clicked');
+        await press(a, receive, 0);
+        if (!REHEARSE) await a.wait(() => page.waitForFunction(() => /PAID\s*\( 1 \)/i.test([...document.querySelectorAll('.fixed')].map((e) => e.innerText).join(' ')), null, { timeout: 15000 }));
+        await a.pointAt(today.locator('td').nth(phone ? 4 : 2), cue('payment', 'পেমেন্ট')); // phone: Collected Date is out of view, the tick is not
+        await a.pointAt(box.getByText(/^\s*due amount\s*$/i).first(), cue('due', 'বাকিও'));
+      },
+    },
+  },
+  // Saves one credit note: 2 pieces of Karim Store's paid 12000 invoice. The refund is shown, never sent.
+  C5: {
+    start: '/dashboard',
+    startAt: { 'C5-S06': '/dashboard/invoice/return-credit' },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'C5-S01': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total invoices issued').first(), cue('old', 'পুরোনো'));
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('list') + 300);
+        await a.wait(() => returnRow(page).waitFor());
+      },
+      'C5-S02': async (page, a, cue) => {
+        const row = returnRow(page);
+        if (isLive(page) && !/Paid 0\.00 12000\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('that is not the paid 12000 invoice');
+        await a.pointAt(row.getByText(/INV\d+/).first(), cue('invoice', 'ইনভয়েসটা'));
+        const t = cue('three', 'তিনটা');
+        await a.until(t - 1200);
+        await slideTable(page);
+        await a.clickAt(row.locator('button').first(), t);
+        await a.clickAt(page.locator('button:visible, a:visible').filter({ hasText: /^\s*Credit Note\s*$/ }).last(), cue('credit'));
+        await a.wait(async () => {
+          await page.waitForURL(/return-credit\/invoice\?invnum=INV\d+/);
+          await page.getByText('Cotton Panjabi').first().waitFor();
+          await page.waitForTimeout(500);
+        });
+      },
+      'C5-S03': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Karim Store', { exact: true }).first(), cue('customer', 'কাস্টমার'));
+        await a.pointAt(page.getByText(/^\s*INV\d+\s*$/).first(), cue('invoice', 'ইনভয়েস'));
+        await a.pointAt(page.getByText('Cotton Panjabi', { exact: true }).first(), cue('items', 'পণ্য'));
+      },
+      'C5-S04': async (page, a, cue) => {
+        const qty = page.locator('#itemQty-0');
+        if (isLive(page) && (await qty.inputValue()) !== '10') throw new Error('the quantity should start at 10');
+        await a.pointAt(qty, cue('quantity'));
+        await setNumber(page, a, qty, '2', cue('change', 'তাই'));
+        await a.pointAt(page.getByText(/^\s*Max/).first(), cue('max'));
+      },
+      'C5-S05': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total Refundable').first(), cue('total'));
+        const text = isLive(page) ? (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ') : '';
+        if (isLive(page) && !((await page.locator('#itemQty-0').inputValue()) === '2' && (await page.locator('[id^="itemQty-"]').count()) === 1 && /Karim Store/.test(text) && /Total Refundable 2400\.00/.test(text))) throw new Error('the credit note is not 2 pieces for 2400; not saved');
+        await press(a, page.locator('button:visible').filter({ hasText: /^\s*Save\s*$/ }).last(), cue('save'));
+        if (REHEARSE && isLive(page)) await page.goto(new URL('/dashboard/invoice/return-credit', page.url()).href);
+        await a.wait(async () => {
+          await page.waitForURL(/return-credit\/?$/, { timeout: 15000 });
+          await page.getByText(/^\s*CN\d+\s*$|No data found/).first().waitFor();
+          if (!REHEARSE) await noteRow(page).waitFor();
+        });
+      },
+      'C5-S06': async (page, a, cue) => {
+        const row = noteRow(page);
+        if (isLive(page) && REHEARSE && !(await row.count())) return;
+        await a.pointAt(row.locator('td').nth(3), cue('new', 'নতুনটাও'));
+        const t = cue('refunded');
+        await a.until(t - 1200);
+        await slideTable(page);
+        await page.waitForTimeout(400);
+        await a.pointAt(row.locator('td').nth(7), t);
+        await a.pointAt(row.locator('td').nth(8), cue('remaining'));
+      },
+      'C5-S07': async (page, a, cue) => {
+        const row = noteRow(page);
+        if (isLive(page) && REHEARSE && !(await row.count())) return;
+        await a.clickAt(row.locator('button').first(), cue('three', 'তিনটা'));
+        await a.clickAt(tab(page, 'Send Payment'), cue('send')); // the menu's; opens the window only
+        const amount = page.getByPlaceholder(/Enter amount/);
+        await a.wait(() => amount.waitFor());
+        await a.pointAt(amount, cue('here', 'এখানে'));
+        await a.pointAt(page.getByText('Remaining Refund').first(), cue('returned', 'ফেরত'));
+      },
+    },
+  },
+  // Saves one supplier bill: 20 Cotton Shirts from Dhaka Fabrics, 16000, unpaid.
+  D1: {
+    start: '/dashboard',
+    startAt: { 'D1-S06': '/dashboard/billing/new-bill' },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'D1-S01': async (page, a, cue) => {
+        await menuTo(page, a, 'Supplier Bill', 'Create Bill', cue('create') + 300);
+        await a.wait(async () => {
+          await page.waitForURL(/billing\/new-bill/);
+          await shown(page, 'supplierName').waitFor();
+          await page.waitForTimeout(500);
+        });
+      },
+      'D1-S02': async (page, a, cue) => {
+        await a.typeAt(shown(page, 'supplierName'), 'Dha', cue('first', 'প্রথম'));
+        await a.clickAt(page.getByText('Dhaka Fabrics', { exact: true }).last(), cue('choose', 'বেছে'));
+        await a.pointAt(shown(page, 'supplierEmail'), cue('email', 'ইমেইল'));
+        await a.pointAt(shown(page, 'supplierAddress'), cue('address', 'ঠিকানা'));
+        await a.pointAt(shown(page, 'supplierMobile'), cue('mobile', 'মোবাইল'));
+        await a.pointAt(button(page, /^\s*New Supplier\s*$/), cue('new'));
+      },
+      'D1-S03': async (page, a, cue) => {
+        await a.typeAt(shown(page, 'itemName-0'), 'Cotton', cue('name', 'নাম'));
+        await a.clickAt(page.getByText('Cotton Shirt', { exact: true }).last(), cue('choose', 'বেছে'));
+        await a.pointAt(shown(page, 'xstdcost-0'), cue('cost', 'কেনা'));
+      },
+      'D1-S04': async (page, a, cue) => {
+        const qty = shown(page, 'itemxqty-0');
+        await a.pointAt(qty, cue('quantity'));
+        await setNumber(page, a, qty, '20', cue('twenty', 'বিশটা'));
+        await a.pointAt(shown(page, 'xstdcost-0'), cue('unit'));
+        await a.pointAt(shown(page, 'itemPrice-0'), cue('sell'));
+      },
+      'D1-S05': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total', { exact: true }).last(), cue('total'));
+        if (isLive(page)) {
+          const is = async (id, v) => (await shown(page, id).inputValue()) === v;
+          const text = (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ');
+          if (!((await is('supplierName', 'Dhaka Fabrics')) && (await is('itemName-0', 'Cotton Shirt')) && (await is('itemxqty-0', '20')) && (await is('xstdcost-0', '800')) && !(await page.locator('[id="itemName-1"]').count()) && /Total ৳16000\.00/.test(text))) throw new Error('the bill is not 20 Cotton Shirts for 16000; not saved');
+        }
+        await press(a, page.locator('button:visible').filter({ hasText: /^\s*Save\s*$/ }).last(), cue('save'));
+        if (!REHEARSE) await a.wait(() => page.getByText('Bill Created Successfully').first().waitFor({ timeout: 15000 }));
+      },
+      'D1-S06': async (page, a, cue) => {
+        await menuTo(page, a, 'Supplier Bill', 'Bill List', cue('list') + 300);
+        const row = billRow(page);
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/billing\/?$/);
+          await page.getByText(/^\s*BILL\d+\s*$|No data found/).first().waitFor();
+        });
+        if (isLive(page) && REHEARSE && !(await row.count())) return;
+        await a.pointAt(row.getByText(/BILL\d+/).first(), cue('new', 'নতুন'));
+        const t = cue('due');
+        await a.until(t - 1300);
+        await slideTable(page);
+        await page.waitForTimeout(400);
+        await a.pointAt(row.locator('td').nth(7), t);
+      },
+      'D1-S07': async (page, a, cue) => {
+        await menuTo(page, a, 'Master Data', 'Items', cue('items') + 300);
+        const row = page.locator('table tbody tr').filter({ hasText: 'Cotton Shirt' }).first();
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/item\/?$/);
+          await row.waitFor();
+        });
+        await a.pointAt(row.getByText('Cotton Shirt').first(), cue('shirts', 'শার্টগুলো'));
+        const t = cue('stock');
+        await a.until(t - 1100);
+        await slideTable(page);
+        await page.waitForTimeout(400);
+        await a.pointAt(row.locator('td').nth(7), t);
+      },
+    },
+  },
+  // Records one cash payment: 10000 of D1's 16000 bill. A rehearsal records nothing.
+  D2: {
+    start: '/dashboard',
+    startAt: { 'D2-S06': '/dashboard/billing', 'D2-S07': '/dashboard/billing' },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'D2-S01': async (page, a, cue) => {
+        await menuTo(page, a, 'Supplier Bill', 'Bill List', cue('list') + 300);
+        await a.wait(() => bigBill(page).waitFor());
+      },
+      'D2-S02': async (page, a, cue) => {
+        const row = bigBill(page);
+        if (isLive(page) && !/Unpaid 16000\.00 16000\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('that is not the unpaid 16000 bill');
+        await a.pointAt(row.getByText(/BILL\d+/).first(), cue('bill', 'বিলের'));
+        const t = cue('unpaid');
+        await a.until(t - 1300);
+        await slideTable(page);
+        await page.waitForTimeout(400);
+        await a.pointAt(row.locator('td').nth(6), t);
+        await a.clickAt(row.locator('button').first(), cue('three', 'তিনটা'));
+        await a.clickAt(tab(page, 'Payment'), cue('payment'));
+        await a.wait(() => page.getByText('Balance Due').last().waitFor());
+      },
+      'D2-S03': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total Amount', { exact: true }).last(), cue('total', 'মোট'));
+        await a.pointAt(page.getByText('Already Paid').last(), cue('already', 'এ'));
+        await a.pointAt(page.getByText('Balance Due').last(), cue('balance'));
+      },
+      'D2-S04': async (page, a, cue) => {
+        const box = billBox(page);
+        await a.pointAt(box.locator('input').first(), cue('date', 'তারিখটা'));
+        const method = box.locator('select').first();
+        await a.pointAt(method, cue('method'));
+        await a.until(cue('cash'));
+        await method.selectOption({ label: 'Cash' });
+      },
+      'D2-S05': async (page, a, cue) => {
+        const box = billBox(page), amount = page.getByPlaceholder(/Enter amount/);
+        await a.pointAt(amount, cue('full', 'পুরো'));
+        await setNumber(page, a, amount, '10000', cue('ten', 'দশ'));
+        const send = cue('send');
+        if (isLive(page)) {
+          const text = (await box.innerText()).replace(/\s+/g, ' ');
+          const method = await box.locator('select').first().evaluate((el) => el.selectedOptions[0].text);
+          if (!(/Dhaka Fabrics/.test(text) && /Already Paid 0\.00/.test(text) && /Balance Due 16000\.00/.test(text) && method === 'Cash')) throw new Error('the window is not the unpaid 16000 bill in cash; not recorded');
+        }
+        await press(a, tab(page, 'Send Payment'), send);
+        if (!REHEARSE) await a.wait(() => page.getByText('Payment processed successfully').first().waitFor({ timeout: 15000 }));
+        // The window stays open, and a second click on its button would record the payment again: close it with the x.
+        const x = box.locator('button').filter({ hasText: /^\s*$/ });
+        if (isLive(page) && (await x.count()) !== 1) throw new Error('the payment window should have one button without words, its x');
+        await a.clickAt(x.first(), cue('money', 'পাঠানো'));
+        await a.wait(() => amount.waitFor({ state: 'hidden' }));
+        if (isLive(page) && (await tab(page, 'Payment').isVisible())) await a.clickAt(bigBill(page).locator('button').first(), 0); // its menu is still open behind
+      },
+      'D2-S06': async (page, a, cue) => {
+        const row = bigBill(page);
+        if (isLive(page) && !REHEARSE && !/Unpaid 6000\.00 16000\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('the bill does not show 6000 due');
+        await slideTable(page);
+        await a.pointAt(row.locator('td').nth(7), cue('due'));
+        await a.pointAt(row.locator('button').first(), cue('rest', 'বাকি'));
+        await a.pointAt(row.locator('td').nth(7), cue('zero', 'শূন্য'));
+        await a.pointAt(row.locator('td').nth(6), cue('paid'));
+      },
+      'D2-S07': async (page, a, cue) => {
+        await menuTo(page, a, 'Reports', 'Payment Reports', cue('payment') + 300);
+        const out = page.getByText(/^\s*total outflow\s*$/i).first();
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/payment-report\/?$/);
+          await out.waitFor();
+        });
+        await a.pointAt(out, cue('outflow'));
+        const row = page.locator('table tbody tr').filter({ hasText: 'Dhaka Fabrics' }).filter({ hasText: REHEARSE ? /PAY\d+/ : /10000\.00/ }).first();
+        await a.pointAt(row.getByText(/PAY\d+/).first(), cue('payment', 'পেমেন্টটা'));
+      },
+    },
+  },
+  D4: {
+    start: '/dashboard',
+    startAt: { 'D4-S05': '/dashboard/expense', 'D4-S06': '/dashboard/expense', 'D4-S07': '/dashboard/expense' },
+    readyAt: {
+      // The scene before ends on the x of the closed form: find that spot, off camera. Nothing is saved.
+      'D4-S05': async (page) => {
+        await costRow(page).waitFor();
+        await tab(page, 'New Expense').click();
+        await page.locator('select#cat').waitFor();
+        await page.waitForTimeout(600);
+        const x = costBox(page).locator('button').filter({ hasText: /^\s*$/ }).first();
+        const b = await x.boundingBox();
+        await x.click();
+        await page.locator('select#cat').waitFor({ state: 'hidden' });
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      },
+    },
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'D4-S01': async (page, a, cue) => {
+        const t = cue('expense') + 300;
+        if (phone) await openMenu(page, a, t - 1600, 'Expense');
+        await a.clickAt(menuItem(page, 'Expense'), t);
+        await a.wait(async () => {
+          await page.waitForURL(/dashboard\/expense\/?$/);
+          await tab(page, 'New Expense').waitFor();
+          await page.waitForTimeout(800);
+        });
+      },
+      'D4-S02': async (page, a, cue) => {
+        if (isLive(page) && !REHEARSE && (await page.locator('table tbody tr').filter({ hasText: 'Rent' }).count())) throw new Error('a Rent expense is already there; not recorded');
+        await a.clickAt(tab(page, 'New Expense'), cue('new'));
+        const cat = page.locator('select#cat');
+        await a.wait(() => cat.waitFor());
+        await a.pointAt(cat, cue('category'));
+        await a.until(cue('rent'));
+        await cat.selectOption({ label: 'Rent' });
+      },
+      'D4-S03': async (page, a, cue) => {
+        await setNumber(page, a, page.locator('input#amount'), '5000', cue('amount'));
+        await a.pointAt(page.locator('input#xdate'), cue('date'));
+        const method = costBox(page).locator('select').filter({ has: page.locator('option', { hasText: 'Select Payment Type/Method' }) }).last();
+        await a.pointAt(method, cue('how', 'কীভাবে'));
+        await a.until(cue('cash'));
+        await method.selectOption({ label: 'Cash' });
+      },
+      'D4-S04': async (page, a, cue) => {
+        const box = costBox(page), note = page.locator('textarea#note');
+        await a.typeAt(note, 'Shop rent, December', cue('note', 'নোট'));
+        const submit = cue('submit');
+        if (isLive(page)) {
+          const chosen = await box.locator('select').evaluateAll((els) => els.map((el) => el.selectedOptions[0]?.text.trim()));
+          const amount = await page.locator('input#amount').inputValue(), text = await note.inputValue();
+          if (!(chosen[0] === 'Rent' && chosen.includes('Cash') && amount === '5000' && text === 'Shop rent, December')) throw new Error(`the form says ${chosen.join(', ')}, ${amount}, ${text}; not recorded`);
+        }
+        await press(a, box.locator('button').filter({ hasText: /^\s*Submit\s*$/ }).last(), submit);
+        if (!REHEARSE) await a.wait(() => page.getByText('Expense created successfully').first().waitFor({ timeout: 15000 }));
+        // The form empties but stays open: close it with the x.
+        const x = box.locator('button').filter({ hasText: /^\s*$/ });
+        if (isLive(page) && (await x.count()) !== 1) throw new Error('the expense form should have one button without words, its x');
+        await a.clickAt(x.first(), submit + 1500);
+        await a.wait(() => page.locator('select#cat').waitFor({ state: 'hidden' }));
+      },
+      'D4-S05': async (page, a, cue) => {
+        await a.wait(() => costRow(page).waitFor());
+        await a.pointAt(costRow(page).locator('td').nth(2), cue('list', 'তালিকায়'));
+        await a.pointAt(page.locator('#date-search-from'), cue('from'));
+        await a.pointAt(page.locator('#date-search-to'), cue('to'));
+      },
+      'D4-S06': async (page, a, cue) => {
+        await a.clickAt(page.locator('select:visible').first().locator('xpath=following::button[1]'), cue('plus', 'প্লাস'));
+        const box = page.locator('div.fixed:visible').filter({ hasText: 'New Category' }).last();
+        await a.wait(() => box.waitFor());
+        await a.pointAt(box.locator('input').first(), cue('name', 'নাম'));
+        const save = cue('save', 'সেভ');
+        await a.pointAt(box.locator('button').filter({ hasText: /^\s*Save\s*$/ }).last(), save);
+        // Nothing is saved: only the x is clicked.
+        const x = box.locator('button').filter({ hasText: /^\s*$/ });
+        if (isLive(page) && (await x.count()) !== 1) throw new Error('the category window should have one button without words, its x');
+        await a.clickAt(x.first(), save + 1300);
+        await a.wait(() => box.waitFor({ state: 'hidden' }));
+      },
+      'D4-S07': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Summary'), cue('summary'));
+        await a.wait(() => page.getByText('Expense Summary').first().waitFor());
+        await a.wait(() => costRow(page).waitFor());
+        await a.pointAt(costRow(page).locator('td').nth(1), cue('category', 'খাতে'));
+        await a.pointAt(costRow(page).locator('td').nth(2), cue('most', 'বেশি'));
+      },
+    },
+  },
+  // Looks only: nothing is saved, and the payment window is closed with its x.
+  D5: {
+    start: '/dashboard',
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'D5-S01': async (page, a, cue) => {
+        await menuTo(page, a, 'Supplier Bill', 'Bill List', cue('list') + 300);
+        await a.wait(() => bigBill(page).waitFor());
+      },
+      'D5-S02': async (page, a, cue) => {
+        const search = page.locator('#bill-search');
+        await a.typeAt(search, 'Dhaka Fabrics', cue('dhaka') - 300);
+        await a.wait(() => bigBill(page).waitFor());
+        if (isLive(page) && (await search.inputValue()) !== 'Dhaka Fabrics') throw new Error('the search does not hold the supplier name');
+      },
+      'D5-S03': async (page, a, cue) => {
+        await a.pointAt(page.locator('#date-to'), cue('month', 'মাসের'));
+        await a.pointAt(page.locator('#date-from'), cue('from'));
+      },
+      'D5-S04': async (page, a, cue) => {
+        const row = bigBill(page), t = cue('status');
+        if (isLive(page) && !/Unpaid 6000\.00 16000\.00/.test((await row.innerText()).replace(/\s+/g, ' '))) throw new Error('the bill does not show 6000 due');
+        await slideTable(page);
+        await page.waitForTimeout(500);
+        await a.pointAt(row.locator('td').nth(6), Math.max(t, 1300));
+        await a.pointAt(row.locator('td').nth(7), cue('due'));
+      },
+      'D5-S05': async (page, a, cue) => {
+        const rows = page.locator('table tbody tr').filter({ hasText: 'Dhaka Fabrics' });
+        await a.pointAt(rows.first().locator('td').nth(7), cue('unpaid', 'বাকি'));
+        await a.pointAt(rows.last().locator('td').nth(7), cue('due'));
+      },
+      'D5-S06': async (page, a, cue) => {
+        const row = bigBill(page);
+        await a.clickAt(row.locator('button').first(), cue('three', 'তিনটা'));
+        await a.clickAt(tab(page, 'Payment'), cue('payment'));
+        await a.wait(() => page.getByText('Balance Due').last().waitFor());
+        await a.pointAt(page.getByText('Total Amount', { exact: true }).last(), cue('total', 'মোট'));
+        await a.pointAt(page.getByText('Already Paid').last(), cue('already', 'এ'));
+        await a.pointAt(page.getByText('Balance Due').last(), cue('balance'));
+        const x = billBox(page).locator('button').filter({ hasText: /^\s*$/ });
+        if (isLive(page) && (await x.count()) !== 1) throw new Error('the payment window should have one button without words, its x');
+        await a.clickAt(x.first(), cue('close', 'বন্ধ'));
+        await a.wait(() => page.getByPlaceholder(/Enter amount/).waitFor({ state: 'hidden' }));
+        if (isLive(page) && (await tab(page, 'Payment').isVisible())) await a.clickAt(row.locator('button').first(), 0); // its menu is still open behind
+      },
+      'D5-S07': async (page, a, cue) => {
+        await a.pointAt(bigBill(page).locator('td').nth(7), cue('match', 'মিলিয়ে'));
+      },
+    },
+  },
+  // Points only; nothing is saved. Take it after C1 and C3, so that the cards have numbers.
+  A1: {
+    start: '/dashboard',
+    login: false,
+    ready: dashboardReady,
+    scenes: {
+      'A1-S01': async (page, a, cue) => {
+        await a.pointAt(page.getByText(/^Track invoices, collections/).first(), cue('puts', 'জায়গায়'));
+      },
+      'A1-S02': async (page, a, cue) => {
+        await a.pointAt(page.getByText('Total invoices issued').first(), cue('invoiced'));
+        await a.pointAt(page.getByText('Total received payments').first(), cue('collection'));
+        await a.pointAt(page.getByText('Outstanding receivables').first(), cue('due'));
+        await a.pointAt(page.getByText('Last 3 months').nth(2), cue('three', 'তিন'));
+        await a.until(cue('months', 'দেখায়') - 700);
+        if (isLive(page) && phone) await a.scrollBy(-(await page.evaluate(() => scrollY)), 900);
+      },
+      'A1-S03': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'Add Partner'), cue('add'));
+        await a.pointAt(menuItem(page, 'New Invoice'), cue('new'));
+        await a.pointAt(menuItem(page, 'New Quotation'), cue('new'));
+        await a.pointAt(menuItem(page, 'Add Partner'), cue('partner'));
+      },
+      'A1-S04': async (page, a, cue) => {
+        const menu = cue('menu', 'মেনু');
+        if (phone) await openMenu(page, a, menu - 300, 'Master Data');
+        await a.clickAt(menuItem(page, 'Master Data'), cue('master'));
+        await a.pointAt(menuItem(page, 'Partners'), cue('partners'));
+        await a.pointAt(menuItem(page, 'Items'), cue('items'));
+        await a.pointAt(menuItem(page, 'Job'), cue('job'));
+        await a.pointAt(menuItem(page, 'Cheque Print'), cue('cheque'));
+        await a.until(cue('fills', 'চেক') + 1000);
+        await a.clickAt(menuItem(page, 'Master Data'), 0); // folds it, so the next lists fit on the screen
+      },
+      'A1-S05': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'Quotation'), cue('quotation'));
+        await a.clickAt(menuItem(page, 'Invoice'), cue('invoice'));
+        await a.pointAt(menuItem(page, 'Recurring Invoices'), cue('recurring'));
+        await a.pointAt(menuItem(page, 'Credit Note'), cue('credit'));
+        const t = cue('installments', 'installment');
+        await a.pointAt(menuItem(page, 'Installment'), t);
+        await a.clickAt(menuItem(page, 'Invoice'), t + 1900); // folds it again
+      },
+      'A1-S06': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'Supplier Bill'), cue('supplier'));
+        await a.pointAt(menuItem(page, 'Payments'), cue('payments'));
+        await a.pointAt(menuItem(page, 'Expense'), cue('expense'));
+        await a.until(cue('tea', 'চা'));
+        await a.moveTo(menuItem(page, 'Reports')); // the next scene opens it at once
+      },
+      'A1-S07': async (page, a, cue) => {
+        await a.clickAt(menuItem(page, 'Reports'), cue('reports'));
+        await a.pointAt(menuItem(page, 'Due Reports'), cue('owes', 'টাকা'));
+        await a.pointAt(menuItem(page, 'Stock Reports'), cue('stock', 'স্টকে'));
+        await a.pointAt(menuItem(page, 'Profit/Loss Reports'), cue('profit', 'লাভ'));
+      },
+      'A1-S08': async (page, a, cue) => {
+        if (phone) await a.clickAt(page.locator('button.rounded-lg.transition-colors:visible').first(), 0); // the menu's x
+        else await a.pointAt(page.getByPlaceholder(/Search pages/).first(), cue('search', 'সার্চ'));
+        await a.pointAt(page.locator('button.flex.gap-2.rounded-lg:visible').first(), cue('icon', 'আইকনে'));
+      },
+      'A1-S09': async (page, a, cue) => {
+        await a.pointAt(menuItem(page, 'New Invoice'), cue('first', 'প্রথম'));
+      },
+    },
+  },
   A5: {
-    start: '/free-invoice',
+    start: '/free-invoice', // take it signed out: CHROME_PROFILE=<new empty folder>, or an old draft comes back
     login: false,
     ready: async (page) => {
       await field(page, /^Business name/).waitFor();
@@ -137,14 +1672,14 @@ module.exports = () => ({
       },
       'A5-S05': async (page, a, cue) => {
         await replace(page, a, field(page, /^Item name/), 'Cotton Panjabi', cue('name'));
-        await replace(page, a, field(page, /^Quantity/), '5', cue('quantity'));
-        await replace(page, a, field(page, /^Unit price/), '1200', cue('price'));
+        await setNumber(page, a, field(page, /^Quantity/), '5', cue('quantity'));
+        await setNumber(page, a, field(page, /^Unit price/), '1200', cue('price'));
         await a.pointAt(field(page, /^Tax/), cue('tax'));
         await a.pointAt(button(page, 'Add item'), cue('add'));
       },
       'A5-S06': async (page, a, cue) => {
-        await replace(page, a, field(page, /^Discount/), '200', cue('discount'));
-        await replace(page, a, field(page, /^Shipping/), '100', cue('shipping'));
+        await setNumber(page, a, field(page, /^Discount/), '200', cue('discount'));
+        await setNumber(page, a, field(page, /^Shipping/), '100', cue('shipping'));
         await a.pointAt(field(page, /^Notes/), cue('notes'));
         await a.pointAt(field(page, /^Terms/), cue('terms'));
         await a.pointAt(page.getByText('Total', { exact: true }).last(), cue('total', 'মোট'));

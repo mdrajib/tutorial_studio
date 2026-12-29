@@ -1,6 +1,6 @@
 # Tutorial Studio: plan
 
-Status: plan only. Nothing below is built yet except the existing CLI engine (`engine/`, `projects/odoo20/`).
+Status: plan only. Nothing below is built yet except the existing CLI engine (`engine/`, `projects/oloinvoicer/`).
 
 ## 1. Goal
 
@@ -10,21 +10,21 @@ footage and text animation, and export an MP4 per language. Any scene can be fix
 
 ## 2. Decisions
 
-| Area | Decision |
-|---|---|
-| Where it runs | This computer only. UI in a browser tab on `localhost`. |
-| Platform | Windows only. |
-| Language | TypeScript on Node. `engine/` is migrated to TypeScript over time and keeps working until each part is replaced. |
-| UI | React + Vite. |
-| Database | PostgreSQL 16 (installed as a Windows service). |
-| Job queue | pg-boss on Postgres. No Redis. |
-| Knowledge search | pgvector + Postgres full-text search (hybrid). |
-| Database library | Drizzle (preferred over Prisma for pgvector and raw SQL). |
-| Recording | Playwright driving the installed Chrome, with Playwright's own video recording. |
-| Rendering | Remotion + ffmpeg. |
-| Languages | English and Bengali first. More languages are added as configuration, not code. |
-| Python | Not used. Add later only as an optional side process if a feature needs it. |
-| Packaging | `start.bat` / `stop.bat`. An Electron wrapper is optional and not planned now. |
+| Area             | Decision                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Where it runs    | This computer only. UI in a browser tab on `localhost`.                                                          |
+| Platform         | Windows only.                                                                                                    |
+| Language         | TypeScript on Node. `engine/` is migrated to TypeScript over time and keeps working until each part is replaced. |
+| UI               | React + Vite.                                                                                                    |
+| Database         | PostgreSQL 16 (installed as a Windows service).                                                                  |
+| Job queue        | pg-boss on Postgres. No Redis.                                                                                   |
+| Knowledge search | pgvector + Postgres full-text search (hybrid).                                                                   |
+| Database library | Drizzle (preferred over Prisma for pgvector and raw SQL).                                                        |
+| Recording        | Playwright driving the installed Chrome, with Playwright's own video recording.                                  |
+| Rendering        | Remotion + ffmpeg.                                                                                               |
+| Languages        | English and Bengali first. More languages are added as configuration, not code.                                  |
+| Python           | Not used. Add later only as an optional side process if a feature needs it.                                      |
+| Packaging        | `start.bat` / `stop.bat`. An Electron wrapper is optional and not planned now.                                   |
 
 ## 3. Architecture
 
@@ -75,13 +75,13 @@ Tutorials and explainers have **separate menus and separate "New" wizards**, but
 table (with a `type` column) and the same voice, render and cost code. A scene in either type can be any scene type,
 so mixed videos are possible.
 
-| | Tutorial | Explainer |
-|---|---|---|
-| Purpose | How to do something in the app | What something is, why it matters |
-| Main visual | Real app recording with cursor | Animation, screenshots, stock footage, text |
-| Needs live app | Yes | No (may use it) |
-| Script style | Step by step | Hook, problem, idea, benefit, call to action |
-| Planning stage | Click planning | Visual planning |
+|                | Tutorial                       | Explainer                                    |
+| -------------- | ------------------------------ | -------------------------------------------- |
+| Purpose        | How to do something in the app | What something is, why it matters            |
+| Main visual    | Real app recording with cursor | Animation, screenshots, stock footage, text  |
+| Needs live app | Yes                            | No (may use it)                              |
+| Script style   | Step by step                   | Hook, problem, idea, benefit, call to action |
+| Planning stage | Click planning                 | Visual planning                              |
 
 ## 6. Files on disk
 
@@ -109,18 +109,18 @@ Every stage reads and writes these files. Rerunning a stage replaces only its ow
 
 ## 7. Pipeline
 
-| # | Stage | What it does | Runs for |
-|---|---|---|---|
-| 1 | Research | Local crawl with Playwright (text, labels, screenshots, nav map), reuse knowledge, web search only for topic research. | Both |
-| 2 | Script | One call writes all scenes in all languages. Each scene gets a type, an intent and optional graphics. Editable before continuing. | Both |
-| 3a | Click planning | An agent reads the live page, proposes an action, runs it, keeps only actions that worked. Reuses proven paths from knowledge first. Each step is tied to a narration word. Unsolved scenes are flagged for hand-fixing. | Screen scenes |
-| 3b | Visual planning | Picks a visual per scene: screenshot, animated text or diagram, stock clip, avatar, or a short app clip. | Other scenes |
-| 4 | Voice | ElevenLabs text-to-speech with timestamps (one call gives audio and word timings). Only changed scenes are re-voiced. | Both |
-| 5 | Record | Replays steps in Chrome with the drawn cursor and click ripple, timed to the word timings. Saves video and click positions. | Screen scenes |
-| 6 | Avatar | Uploads the narration to HeyGen and renders the avatar, one render per language. Optional. | Both |
-| 7 | B-roll | Pexels search, download, trim, cache. Optional. | Both |
-| 8 | Render | Remotion: recording, audio, zoom toward clicks, callouts, motion text, captions, avatar overlay, b-roll, intro/outro, music. One MP4 per language. | Both |
-| 9 | QA | Local checks first (silence, black frames, overruns, length). Vision check only on flagged frames. | Both |
+| #   | Stage           | What it does                                                                                                                                                                                                             | Runs for      |
+| --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| 1   | Research        | Local crawl with Playwright (text, labels, screenshots, nav map), reuse knowledge, web search only for topic research.                                                                                                   | Both          |
+| 2   | Script          | One call writes all scenes in all languages. Each scene gets a type, an intent and optional graphics. Editable before continuing.                                                                                        | Both          |
+| 3a  | Click planning  | An agent reads the live page, proposes an action, runs it, keeps only actions that worked. Reuses proven paths from knowledge first. Each step is tied to a narration word. Unsolved scenes are flagged for hand-fixing. | Screen scenes |
+| 3b  | Visual planning | Picks a visual per scene: screenshot, animated text or diagram, stock clip, avatar, or a short app clip.                                                                                                                 | Other scenes  |
+| 4   | Voice           | ElevenLabs text-to-speech with timestamps (one call gives audio and word timings). Only changed scenes are re-voiced.                                                                                                    | Both          |
+| 5   | Record          | Replays steps in Chrome with the drawn cursor and click ripple, timed to the word timings. Saves video and click positions.                                                                                              | Screen scenes |
+| 6   | Avatar          | Uploads the narration to HeyGen and renders the avatar, one render per language. Optional.                                                                                                                               | Both          |
+| 7   | B-roll          | Pexels search, download, trim, cache. Optional.                                                                                                                                                                          | Both          |
+| 8   | Render          | Remotion: recording, audio, zoom toward clicks, callouts, motion text, captions, avatar overlay, b-roll, intro/outro, music. One MP4 per language.                                                                       | Both          |
+| 9   | QA              | Local checks first (silence, black frames, overruns, length). Vision check only on flagged frames.                                                                                                                       | Both          |
 
 Timing uses the existing `cue('word')` idea from `engine/record.js`: actions fire on narration words, so editing the
 script re-times the cursor automatically. One recording serves all languages where scene slots allow; the render
@@ -128,17 +128,17 @@ step is repeated per language.
 
 ## 8. Models and providers
 
-| Stage | Provider / model |
-|---|---|
-| Outline, summaries, translation passes | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
-| Script (EN + BN) | Claude Fable 5.1 (`claude-fable-5-1`) or Opus 5.5 (`claude-opus-5-5`), chosen by testing |
-| Click planning | Claude Fable 5.1 or Opus 5.5, after a cheaper first attempt where it works |
-| QA frame checks, knowledge summaries | Claude Haiku 5.5 (`claude-haiku-5-5`) |
-| Topic research | Claude with its built-in web search tool |
-| Voice and cloning | ElevenLabs |
-| Avatar | HeyGen (endpoints to be checked against current docs) |
-| Stock footage | Pexels (licensed, free). No YouTube downloads. |
-| Embeddings | Local multilingual model via transformers.js by default; Voyage AI as fallback |
+| Stage                                  | Provider / model                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Outline, summaries, translation passes | Claude Sonnet 5.5 (`claude-sonnet-5-5`)                                                  |
+| Script (EN + BN)                       | Claude Fable 5.1 (`claude-fable-5-1`) or Opus 5.5 (`claude-opus-5-5`), chosen by testing |
+| Click planning                         | Claude Fable 5.1 or Opus 5.5, after a cheaper first attempt where it works               |
+| QA frame checks, knowledge summaries   | Claude Haiku 5.5 (`claude-haiku-5-5`)                                                    |
+| Topic research                         | Claude with its built-in web search tool                                                 |
+| Voice and cloning                      | ElevenLabs                                                                               |
+| Avatar                                 | HeyGen (endpoints to be checked against current docs)                                    |
+| Stock footage                          | Pexels (licensed, free). No YouTube downloads.                                           |
+| Embeddings                             | Local multilingual model via transformers.js by default; Voyage AI as fallback           |
 
 Each stage's model (and its fallback) is a setting, not code. Bengali is written directly in Bengali, not translated
 line by line, with product names kept in English.
@@ -157,16 +157,16 @@ Rules for the whole app:
 
 Expected calls per video:
 
-| Stage | Calls | How they stay low |
-|---|---|---|
-| Research | 0-1 | Local crawl, reused knowledge |
-| Script | 1 | All languages in one call, cached prefix |
-| Click planning | a few per scene | Proven paths reused, page text before screenshots, cheap model first |
-| Voice | 1 per scene per language | Timestamps endpoint replaces the separate alignment call; unchanged text skipped |
-| Avatar | 1 per language | One render for the full narration |
-| B-roll | free | Pexels, clips cached |
-| QA | 0 to a few | Local checks first |
-| Knowledge | batched | Only new or changed content |
+| Stage          | Calls                    | How they stay low                                                                |
+| -------------- | ------------------------ | -------------------------------------------------------------------------------- |
+| Research       | 0-1                      | Local crawl, reused knowledge                                                    |
+| Script         | 1                        | All languages in one call, cached prefix                                         |
+| Click planning | a few per scene          | Proven paths reused, page text before screenshots, cheap model first             |
+| Voice          | 1 per scene per language | Timestamps endpoint replaces the separate alignment call; unchanged text skipped |
+| Avatar         | 1 per language           | One render for the full narration                                                |
+| B-roll         | free                     | Pexels, clips cached                                                             |
+| QA             | 0 to a few               | Local checks first                                                               |
+| Knowledge      | batched                  | Only new or changed content                                                      |
 
 Note: the current `engine/audio.js` makes two calls per clip (speech, then forced alignment). The plan moves to one;
 check that the timestamps are as accurate for Bengali first.

@@ -10,6 +10,9 @@
 //                                                  only for videos with login: false)
 //   node engine/record.js oloinvoicer A2 bn --window --to A2-S05   (visible Chrome with address bar, recorded off
 //                                                  the screen; waits for you to type secrets and cuts the waits)
+//   node engine/record.js oloinvoicer A2 bn --phone --to A2-S05    (Linux: the same at 1080x1920 for Shorts and Reels,
+//                                                  on a hidden display; you type secrets into a small viewer)
+//   node engine/record.js oloinvoicer A3 bn --hidden              (Linux: --window, on a hidden display the same way)
 // Auto-login only on localhost, from the project's .env; on a live site you log in yourself.
 const fs = require('fs');
 const path = require('path');
@@ -20,12 +23,17 @@ const p = project(process.argv[2]);
 const BASE = (process.env.APP_URL || p.config.url || '').replace(/\/+$/, '');
 if (!BASE) throw new Error(`set "url" in projects/${p.name}/project.json or APP_URL in its .env`);
 const SCALE = process.env.SCALE || p.config.scale || '1.1'; // browser zoom; 1.5 for bigger on-screen text
-const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const CHROME = process.env.CHROME_PATH || (process.platform === 'linux' ? '/usr/bin/google-chrome' : 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const COLOR = p.config.cursorColor || '#7300d9';
 const COUNTDOWN_S = 3; // still seconds before scene 1
 const START_IN_S = 15; // on-screen countdown: time to press Record
 const CAPTURE = process.argv.includes('--capture');
-const WINDOW = process.argv.includes('--window');
+const PHONE = process.argv.includes('--phone');
+// --hidden: the wide take on a hidden display with the viewer, as --phone does, so the screen stays free.
+const HIDDEN = PHONE || process.argv.includes('--hidden');
+const WINDOW = HIDDEN || process.argv.includes('--window');
+const OUT = PHONE ? '1080:1920' : '1920:1080';
+const HOME = PHONE ? { x: 250, y: 300 } : { x: 960, y: 540 }; // where the cursor starts
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // Drawn cursor: follows mousemove, ripples on mousedown, survives page loads via sessionStorage.
@@ -33,14 +41,16 @@ const CURSOR_JS = `(() => {
   const COLOR = ${JSON.stringify(COLOR)};
   const start = () => {
     const c = document.createElement('div');
-    c.innerHTML = '<svg width="64" height="64" viewBox="0 0 24 24"><path d="M4 2l16 9.5-7 1.6-3.6 6.9z" fill="' + COLOR + '" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-    c.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transform:translate(-11px,-5px);filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))';
-    const pos = JSON.parse(sessionStorage.getItem('__cursor') || '[960,540]');
+    c.innerHTML = '<svg width="${PHONE ? 46 : 64}" height="${PHONE ? 46 : 64}" viewBox="0 0 24 24"><path d="M4 2l16 9.5-7 1.6-3.6 6.9z" fill="' + COLOR + '" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+    c.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transform:translate(${PHONE ? '-8px,-4px' : '-11px,-5px'});filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))';
+    const pos = JSON.parse(sessionStorage.getItem('__cursor') || '[${HOME.x},${HOME.y}]');
     const place = (x, y) => { c.style.left = x + 'px'; c.style.top = y + 'px'; };
     place(...pos);
     document.documentElement.appendChild(c);
     // Hide the real pointer over the page; recorders draw it on their own layer otherwise.
-    const hide = document.createElement('style'); hide.textContent = '*{cursor:none!important}'; document.documentElement.appendChild(hide);
+    const hide = document.createElement('style'); hide.textContent = '*{cursor:none!important}${PHONE ? '::-webkit-scrollbar{display:none}' : ''}'; document.documentElement.appendChild(hide);
+    // Some pages rebuild the whole document and drop these two: put them back.
+    new MutationObserver(() => { if (!c.isConnected) document.documentElement.appendChild(c); if (!hide.isConnected) document.documentElement.appendChild(hide); }).observe(document.documentElement, { childList: true });
     addEventListener('mousemove', (e) => { place(e.clientX, e.clientY); sessionStorage.setItem('__cursor', JSON.stringify([e.clientX, e.clientY])); }, true);
     addEventListener('mousedown', (e) => {
       const r = document.createElement('div');
@@ -96,27 +106,72 @@ async function startCapture(page, out) {
 // so nothing may cover it during the take. A black flash at each end ties the video clock to ours.
 const os = require('os');
 const { spawn, execFileSync } = require('child_process');
-const FFMPEG_SCREEN = process.env.FFMPEG_PATH || 'ffmpeg'; // needs ddagrab; the one on PATH
-const PROFILE = path.join(process.env.LOCALAPPDATA || os.homedir(), 'tutorial-studio', `${p.name}-chrome`);
+const LINUX = process.platform === 'linux';
+// Windows needs ddagrab, so the ffmpeg on PATH; Linux needs x11grab and libx264, which the bundled one has.
+const FFMPEG_SCREEN = process.env.FFMPEG_PATH || (LINUX ? require('ffmpeg-static') : 'ffmpeg');
+const LINUX_ZOOM = process.env.SCALE || (PHONE ? '2.16' : '1.25'); // 2.16: 1080 px / Chrome's narrowest window, 500
+// Linux: Chrome gets a full-screen X display of its own (rootful Xwayland), and only that display is
+// recorded, so pop-ups and other windows can't get into the take. Alt+Tab still reaches the desktop.
+let xserver, viewer;
+async function startDisplay() {
+  let n = 80;
+  while (fs.existsSync(`/tmp/.X11-unix/X${n}`)) n++;
+  xserver = HIDDEN
+    ? spawn('Xvfb', [`:${n}`, '-screen', '0', `${OUT.replace(':', 'x')}x24`, '-nolisten', 'tcp', '-noreset'], { stdio: 'ignore' })
+    : spawn('Xwayland', [`:${n}`, '-geometry', '1920x1080', '-fullscreen', '-noreset'], { stdio: 'ignore' });
+  xserver.on('error', (e) => console.error(`X server: ${e.message}`));
+  for (let i = 0; i < 100 && !fs.existsSync(`/tmp/.X11-unix/X${n}`); i++) await sleep(100);
+  if (!fs.existsSync(`/tmp/.X11-unix/X${n}`)) throw new Error('the recording display did not start');
+  return `:${n}`;
+}
+const PROFILE = process.env.CHROME_PROFILE || path.join(process.env.LOCALAPPDATA || os.homedir(), 'tutorial-studio', `${p.name}-chrome${PHONE ? '-phone' : ''}`);
 async function launchWindow() {
+  if (HIDDEN && !LINUX) throw new Error('--phone and --hidden need Linux (Xvfb)');
   const prefs = path.join(PROFILE, 'Default', 'Preferences');
   if (!fs.existsSync(prefs)) {
     fs.mkdirSync(path.dirname(prefs), { recursive: true });
     // No "Save password?" or address bubbles over the take.
     fs.writeFileSync(prefs, JSON.stringify({ credentials_enable_service: false, profile: { password_manager_enabled: false }, autofill: { profile_enabled: false, credit_card_enabled: false } }));
   }
+  const display = LINUX ? await startDisplay() : null;
+  const env = { ...process.env, ...(display && { DISPLAY: display }) };
+  if (display) delete env.WAYLAND_DISPLAY;
   const context = await chromium.launchPersistentContext(PROFILE, {
+    env,
     executablePath: CHROME, headless: false, viewport: null, bypassCSP: true, chromiumSandbox: true,
     ignoreDefaultArgs: ['--enable-automation'],
-    args: ['--window-position=0,0', '--no-first-run', '--no-default-browser-check'],
+    args: ['--window-position=0,0', '--no-first-run', '--no-default-browser-check', '--hide-crash-restore-bubble', ...(LINUX ? ['--ozone-platform=x11', `--force-device-scale-factor=${LINUX_ZOOM}`] : [])],
+  });
+  // A rehearsal must not change the account, whatever a step clicks by mistake: only reads get through.
+  if (process.env.PAUSE_TEST) await context.route('**/*', (route) => {
+    const r = route.request();
+    if (/^(GET|HEAD|OPTIONS)$/.test(r.method())) return route.continue();
+    console.log(`  rehearsal: blocked ${r.method()} ${r.url().split('?')[0]}`);
+    return route.abort();
   });
   await context.addInitScript(CURSOR_JS);
   // No red squiggles under demo names.
   await context.addInitScript("addEventListener('DOMContentLoaded', () => { document.documentElement.spellcheck = false; })");
+  // An empty title stops Chrome's "Please fill out this field." tooltip; validation itself is untouched.
+  await context.addInitScript("addEventListener('mouseover', (e) => { if (e.target.matches?.('input,select,textarea') && !e.target.title) e.target.title = ''; }, true)");
+  // No browser tooltips over the page. Icons in tables keep theirs, since steps find them by it.
+  await context.addInitScript("addEventListener('mouseover', (e) => { const el = e.target.closest?.('[title]'); if (el && el.title && !(el.closest('td') && el.matches('a,button'))) el.title = ''; }, true)");
   const page = context.pages()[0] || (await context.newPage());
   const cdp = await context.newCDPSession(page);
   const { windowId } = await cdp.send('Browser.getWindowForTarget');
   const s = await page.evaluate(() => ({ w: screen.width, dpr: devicePixelRatio }));
+  if (LINUX) {
+    const h = await page.evaluate(() => screen.height);
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width: s.w, height: h } });
+    const w = Math.round(s.w * s.dpr), ph = Math.round(h * s.dpr);
+    if (Math.abs(w / ph - (PHONE ? 9 / 16 : 16 / 9)) > 0.01) throw new Error(`the recording display is ${w}x${ph}, not ${PHONE ? '9:16' : '16:9'}`);
+    if (HIDDEN) {
+      viewer = spawn('/usr/bin/python3', [path.join(__dirname, 'viewer.py'), display, FFMPEG_SCREEN, OUT.replace(':', 'x')], { stdio: ['pipe', 'ignore', 'inherit'] });
+      viewer.on('error', (e) => console.error(`viewer: ${e.message}`));
+      viewer.stdin.on('error', () => {});
+    }
+    return { context, page, area: HIDDEN ? OUT.replace(':', 'x') : `${w}x${ph}`, display };
+  }
   // A little past the captured area, so window edges and rounded corners stay out of it.
   await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: -8, top: 0, width: s.w + 16, height: Math.round((s.w * 9) / 16) + 16 } });
   const w = Math.floor((s.w * s.dpr) / 2) * 2, h = Math.floor((w * 9) / 16 / 2) * 2;
@@ -128,12 +183,13 @@ const flash = (page, on) => page.evaluate((on) => new Promise((r) => {
   if (!on && b) b.remove();
   requestAnimationFrame(() => requestAnimationFrame(r));
 }), on);
-async function startWindowCapture(page, area, out) {
+async function startWindowCapture(page, { area, display }, out) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const raw = out.replace(/\.mp4$/, '.raw.mkv');
-  const ff = spawn(FFMPEG_SCREEN, ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i',
-    `ddagrab=framerate=30:draw_mouse=0:video_size=${area}:offset_x=0:offset_y=0,hwdownload,format=bgra`,
-    '-vf', 'format=nv12', '-c:v', 'h264_qsv', '-global_quality', '16', raw], { stdio: ['pipe', 'inherit', 'inherit'] });
+  const ff = spawn(FFMPEG_SCREEN, ['-hide_banner', '-v', 'error', '-y', ...(display
+    ? ['-f', 'x11grab', '-framerate', '30', '-draw_mouse', '0', '-video_size', area, '-i', display, '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12']
+    : ['-f', 'lavfi', '-i', `ddagrab=framerate=30:draw_mouse=0:video_size=${area}:offset_x=0:offset_y=0,hwdownload,format=bgra`,
+      '-vf', 'format=nv12', '-c:v', 'h264_qsv', '-global_quality', '16']), raw], { stdio: ['pipe', 'inherit', 'inherit'] });
   const exited = new Promise((r) => ff.on('exit', r));
   ff.on('error', (e) => console.error(`ffmpeg: ${e.message}`));
   await flash(page, true);
@@ -157,19 +213,19 @@ async function startWindowCapture(page, area, out) {
     const at = (ms) => base + (ms - zero) / 1000;
     const keep = [];
     let from = startMs;
-    for (const [a, b] of cuts) { keep.push([from, a]); from = b; }
+    for (const [a, b] of cuts.sort((x, y) => x[0] - y[0])) { keep.push([from, a]); from = b; }
     keep.push([from, endMs - 200]); // the end flash can bleed in; the frame before it is held instead
     const parts = keep.filter(([a, b]) => b - a > 20);
     const graph = parts.map(([a, b], i) => `[0:v]trim=${at(a).toFixed(3)}:${at(b).toFixed(3)},setpts=PTS-STARTPTS[v${i}]`).join(';')
-      + `;${parts.map((_, i) => `[v${i}]`).join('')}concat=n=${parts.length}:v=1:a=0,tpad=stop_mode=clone:stop_duration=0.2,fps=30,scale=1920:1080:flags=lanczos,setsar=1[out]`;
+      + `;${parts.map((_, i) => `[v${i}]`).join('')}concat=n=${parts.length}:v=1:a=0,fps=30,tpad=stop_mode=clone:stop_duration=1,scale=${OUT}:flags=lanczos,setsar=1[out]`;
     execFileSync(FFMPEG_SCREEN, ['-y', '-v', 'error', '-i', raw, '-filter_complex', graph, '-map', '[out]',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['ignore', 'inherit', 'inherit'] });
+      '-t', ((parts.reduce((n, [a, b]) => n + b - a, 0) + 200) / 1000).toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['ignore', 'inherit', 'inherit'] });
     console.log(`  saved ${out} (raw take kept: ${raw})`);
   };
 }
 
-function actions(page) {
-  let at = { x: 960, y: 540 };
+function actions(page, start = HOME) {
+  let at = { ...start };
   // Eased glide to the element's centre; real mouse events so hover styles show.
   async function moveTo(target, ms = 700) {
     const loc = typeof target === 'string' ? page.locator(target).first() : target;
@@ -178,7 +234,9 @@ function actions(page) {
     if (!b) throw new Error(`not visible: ${target}`);
     // Off screen: glide the page there (a jump-cut scroll looks broken on video), then aim.
     const vh = await page.evaluate(() => innerHeight);
-    if (b.y < 90 || b.y + b.height > vh - 40) {
+    // In a header at the very top there is nowhere to scroll to.
+    const top = b.y >= 0 && b.y < 90 && (await page.evaluate(() => scrollY === 0));
+    if (!top && (b.y < 90 || b.y + b.height > vh - 40)) {
       await scrollBy(b.y + b.height / 2 - vh / 2, 600);
       await sleep(150);
       b = await loc.boundingBox();
@@ -220,6 +278,8 @@ function actions(page) {
     await page.mouse.up();
   }
   async function scrollBy(dy, ms) {
+    // The wheel over a focused number field changes its value instead of scrolling.
+    await page.evaluate(() => document.activeElement?.type === 'number' && document.activeElement.blur());
     const steps = Math.round(ms / 16);
     for (let i = 0; i < steps; i++) {
       await page.mouse.wheel(0, dy / steps);
@@ -233,16 +293,32 @@ function actions(page) {
   // Click into a field as it is named and type at a readable pace. Demo text only.
   async function typeAt(target, text, t) {
     await pointAt(target, t);
-    await page.mouse.down();
-    await page.mouse.up();
-    await page.keyboard.type(text, { delay: 30 });
+    const loc = typeof target === 'string' ? page.locator(target).first() : target;
+    // A page still settling moves the field after the glide, or clears what was typed: aim again, and check.
+    for (let i = 0; ; i++) {
+      const b = await loc.boundingBox();
+      if (b) {
+        const to = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        if (Math.hypot(to.x - at.x, to.y - at.y) > 3) await moveTo(loc, 250);
+      }
+      await page.mouse.down();
+      await page.mouse.up();
+      if (await loc.evaluate((el) => el === document.activeElement)) {
+        await page.keyboard.type(text, { delay: 30 });
+        if ((await loc.inputValue()) === text) return;
+        await loc.fill('');
+      }
+      if (i === 3) throw new Error(`could not type "${text}" into its field`);
+      await sleep(150);
+    }
   }
   // Stop the narration clock while the owner types a secret; --window cuts this stretch out.
   async function pause(message, done) {
     const begin = Date.now();
     api.pausedAt = page.url();
     console.log(`  PAUSED: ${message}`);
-    await page.evaluate((m) => {
+    if (viewer) viewer.stdin.write(`pause ${message}\n`);
+    else await page.evaluate((m) => {
       const b = document.createElement('div');
       b.id = '__pause'; b.textContent = m;
       b.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:14px 24px;border-radius:12px;background:#0f172a;color:#fff;font:600 20px system-ui;z-index:2147483646;pointer-events:none';
@@ -250,6 +326,7 @@ function actions(page) {
     }, message);
     if (process.env.PAUSE_TEST) await sleep(Number(process.env.PAUSE_TEST));
     else await done();
+    viewer?.stdin.write('resume\n');
     await page.evaluate(() => document.getElementById('__pause')?.remove()).catch(() => {});
     await page.mouse.move(at.x, at.y);
     await sleep(300);
@@ -259,7 +336,23 @@ function actions(page) {
     api.paused += end - begin;
     api.cuts.push([begin, end]);
   }
-  const api = { sceneStart: Date.now(), paused: 0, cuts: [], pause, moveTo, until, pointAt, clickAt, smoothScrollTo, scrollBy, typeAt };
+  // A slow save or page load. If the scene overruns, --window cuts the overrun out of this stretch.
+  async function wait(done) {
+    const begin = Date.now();
+    await done();
+    api.waits.push([begin, Date.now()]);
+  }
+  // Work the narration skips over: the clock stops and --window always cuts it out.
+  async function skip(done) {
+    const begin = Date.now();
+    await done();
+    await sleep(200);
+    const end = Date.now();
+    api.sceneStart += end - begin;
+    api.paused += end - begin;
+    api.cuts.push([begin, end]);
+  }
+  const api = { sceneStart: Date.now(), paused: 0, cuts: [], waits: [], wait, skip, pause, moveTo, until, pointAt, clickAt, smoothScrollTo, scrollBy, typeAt };
   return api;
 }
 
@@ -307,7 +400,7 @@ async function newPage(browser) {
     return;
   }
 
-  const VIDEOS = require(path.join(p.dir, 'videos.js'))({ base: BASE });
+  const VIDEOS = require(path.join(p.dir, 'videos.js'))({ base: BASE, phone: PHONE });
   const videoId = process.argv[3];
   const lang = process.argv[4] && !process.argv[4].startsWith('--') ? process.argv[4] : p.languages[0];
   const video = VIDEOS[videoId];
@@ -349,7 +442,7 @@ async function newPage(browser) {
     const stub = new Proxy(() => stub, { get: (_, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : stub), apply: () => stub });
     for (const [id, run] of Object.entries(video.scenes)) {
       const log = (kind) => async (_t, t) => console.log(`  ${id} ${kind} at ${(t / 1000).toFixed(1)} s (slot ${slot[id] / 1000} s)`);
-      await run(stub, { pause: async () => {}, until: async () => {}, moveTo: async () => {}, smoothScrollTo: async () => {}, scrollBy: async () => {}, pointAt: log('point'), clickAt: log('click'), typeAt: async (_t, _x, t) => log('type')(_t, t) }, cuer(words[id] || [], id));
+      await run(stub, { pause: async () => {}, wait: async () => {}, skip: async () => {}, until: async () => {}, moveTo: async () => {}, smoothScrollTo: async () => {}, scrollBy: async () => {}, pointAt: log('point'), clickAt: log('click'), typeAt: async (_t, _x, t) => log('type')(_t, t) }, cuer(words[id] || [], id));
     }
     return;
   }
@@ -378,7 +471,9 @@ async function newPage(browser) {
     await page.goto(BASE + (startAt || video.start));
     if (video.ready && !startAt) await video.ready(page);
     if (startAt) await page.waitForLoadState('networkidle').catch(() => {});
-    await page.mouse.move(960, 540);
+    // Put the page as the scene before left it; it returns where the cursor stands.
+    const cursorAt = from && (await video.readyAt?.[from]?.(page));
+    await page.mouse.move(HOME.x, HOME.y);
 
     const total = Object.keys(video.scenes).reduce((s, id) => s + slot[id], 0);
     console.log(`${videoId} (${lang}): ${Object.keys(video.scenes).length} scenes, ${(total / 1000).toFixed(0)} s.`);
@@ -407,20 +502,22 @@ async function newPage(browser) {
     await sleep(COUNTDOWN_S * 1000);
     console.log('  recording.');
 
-    const outFile = path.join(p.dir, 'video', `${videoId}${from ? `-from-${from.split('-')[1]}` : ''}${process.env.PAUSE_TEST ? '-test' : ''}.mp4`);
+    const outFile = path.join(p.dir, 'video', `${videoId}${PHONE ? '-phone' : ''}${from ? `-from-${from.split('-')[1]}` : ''}${process.env.PAUSE_TEST ? '-test' : ''}.mp4`);
     if (win) {
       // A title of our own, so the owner's other Chrome windows can't match.
       await page.evaluate(() => { window.__t = document.title; document.title = 'tutorial-studio take'; });
       await sleep(400);
-      execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'focus-window.ps1'), '-Title', 'tutorial-studio take', '-X', '6', '-Y', '500']);
+      // A click on the empty left margin takes the focus (and its highlight) off the address bar.
+      if (LINUX) await page.mouse.click(6, 400);
+      else execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'focus-window.ps1'), '-Title', 'tutorial-studio take', '-X', '6', '-Y', '500']);
       await page.evaluate(() => { document.title = window.__t; });
       await sleep(300);
       if (!(await page.evaluate(() => document.hasFocus()))) throw new Error('the page does not have the keyboard focus');
-      await page.mouse.move(960, 540);
+      await page.mouse.move((cursorAt || HOME).x, (cursorAt || HOME).y);
     }
-    const stop = win ? await startWindowCapture(page, win.area, outFile) : CAPTURE ? await startCapture(page, outFile) : null;
+    const stop = win ? await startWindowCapture(page, win, outFile) : CAPTURE ? await startCapture(page, outFile) : null;
     if (stop) await sleep(1000);
-    const a = actions(page);
+    const a = actions(page, cursorAt || HOME);
     let elapsed = 0;
     let t0 = Date.now();
     const rec0 = t0; // recording clock, for the cut points printed below
@@ -428,14 +525,19 @@ async function newPage(browser) {
     for (const [id, run] of Object.entries(video.scenes)) {
       console.log(`  ${mmss(Date.now() - rec0)}  ${id}`);
       a.sceneStart = t0 + elapsed;
+      a.waits = [];
       await run(page, a, cuer(words[id] || [], id));
       t0 += a.paused;
       a.paused = 0;
       elapsed += slot[id];
       const late = Date.now() - (t0 + elapsed);
-      // An overrun (an AI wait, a slow page) pushes the clock, not the next scene's cues; cut it in the edit.
+      // An overrun (an AI wait, a slow page) pushes the clock, not the next scene's cues; it must be cut.
       if (late > 0) {
-        console.warn(`  ! ${id} ran ${(late / 1000).toFixed(1)} s over: cut that much of the wait, ending at ${mmss(Date.now() - rec0)}`);
+        const [begin, end] = a.waits.sort((x, y) => y[1] - y[0] - (x[1] - x[0]))[0] || [0, 0];
+        const cut = stop ? Math.max(0, Math.min(late, end - begin - 700)) : 0; // leaves 0.7 s of the wait
+        if (cut) a.cuts.push([end - 100 - cut, end - 100]);
+        const left = late - cut;
+        console.warn(`  ! ${id} ran ${(late / 1000).toFixed(1)} s over: ${(cut / 1000).toFixed(1)} s cut from its wait${left > 40 ? `; STILL ${(left / 1000).toFixed(2)} s TO CUT, ending at ${mmss(Date.now() - rec0)}` : ''}`);
         t0 += late;
       }
       await sleep(t0 + elapsed - Date.now());
@@ -458,8 +560,12 @@ async function newPage(browser) {
     }
   } finally {
     await browser.close();
+    viewer?.kill();
+    xserver?.kill();
   }
 })().catch((e) => {
   console.error(e.message);
+  viewer?.kill();
+  xserver?.kill();
   process.exitCode = 1;
 });

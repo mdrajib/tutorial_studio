@@ -4,6 +4,7 @@
 // Existing clips are skipped, so re-running only fills gaps.
 //   node engine/audio.js odoo20                     (everything missing)
 //   node engine/audio.js odoo20 A1                  (only video A1)
+//   node engine/audio.js odoo20 A1-S01               (only that scene, to hear the voice first)
 //   node engine/audio.js odoo20 --force A1-S04      (retake one scene, all languages; or A1-S04-bn)
 //   node engine/audio.js odoo20 --index             (index only, no API calls)
 const fs = require('fs');
@@ -16,20 +17,54 @@ const p = project(args[0]);
 const force = args.includes('--force') ? args[args.indexOf('--force') + 1] : null;
 const indexOnly = args.includes('--index');
 const only = args.slice(1).find((a) => !a.startsWith('--') && a !== force);
-const { voiceId, modelId = 'eleven_v4' } = p.config.voice || {};
+const { voiceId = process.env.ELEVENLABS_VOICE_ID, modelId = 'eleven_v4' } = p.config.voice || {};
+// project.json "say": { "en": { "OLO": "Olo" } } = what the voice reads in place of the script's spelling.
+// Captions and cues keep the script's spelling, so a respelling must have the same number of words.
+const spoken = (text, lang) => Object.entries(p.config.say?.[lang] || {}).reduce((t, [a, b]) => t.replaceAll(a, b), text);
 const KEY = process.env.ELEVENLABS_API_KEY;
-const videos = scripts(p).filter((v) => !only || v.id === only);
+const onlyScene = only?.includes('-') ? only : null;
+const videos = scripts(p).filter((v) => !only || (onlyScene ? v.scenes.some((s) => s.id === only) : v.id === only));
 if (only && !videos.length) throw new Error(`no video ${only} in projects/${p.name}/scripts`);
 
 async function tts(text, file) {
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, model_id: modelId }),
   });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+  const { audio_base64, alignment } = await res.json();
+  fs.writeFileSync(file, Buffer.from(audio_base64, 'base64'));
+  // Letters with times -> words with times.
+  const words = [];
+  let open = false;
+  alignment?.characters.forEach((c, i) => {
+    if (!c.trim()) return void (open = false);
+    if (!open) words.push({ text: '', start: alignment.character_start_times_seconds[i] });
+    open = true;
+    const w = words[words.length - 1];
+    w.text += c;
+    w.end = alignment.character_end_times_seconds[i];
+  });
+  return words;
+}
+
+// Timed words carry the script's own spelling; a different word count means they can't be matched up.
+function saveTimings(out, timed, text) {
+  const shown = text.split(/\s+/);
+  if (timed.length !== shown.length) throw new Error(`${timed.length} timed words for ${shown.length} script words`);
+  fs.writeFileSync(out, JSON.stringify(timed.map((w, i) => ({ text: shown[i], start: w.start, end: w.end }))));
+}
+
+// Word times as heard, for a clip without timings when the key has no forced_alignment permission.
+async function listen(file) {
+  const form = new FormData();
+  form.append('file', new Blob([fs.readFileSync(file)]), path.basename(file));
+  form.append('model_id', 'scribe_v1');
+  const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': KEY }, body: form });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return (await res.json()).words.filter((w) => w.type === 'word');
 }
 
 async function align(file, text) {
@@ -37,46 +72,62 @@ async function align(file, text) {
   form.append('file', new Blob([fs.readFileSync(file)]), path.basename(file));
   form.append('text', text);
   const res = await fetch('https://api.elevenlabs.io/v1/forced-alignment', { method: 'POST', headers: { 'xi-api-key': KEY }, body: form });
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const why = await res.text();
+    if (why.includes('missing_permissions')) return listen(file);
+    throw new Error(`${res.status} ${why}`);
+  }
   const { words } = await res.json();
   return words.filter((w) => w.text.trim()).map((w) => ({ text: w.text, start: w.start, end: w.end }));
 }
 
 (async () => {
   if (!indexOnly && !KEY) throw new Error('ELEVENLABS_API_KEY missing (root .env or the project .env)');
-  if (!indexOnly && !voiceId) throw new Error(`projects/${p.name}/project.json: voice.voiceId missing`);
+  if (!indexOnly && !voiceId) throw new Error(`projects/${p.name}/project.json: voice.voiceId missing, and no ELEVENLABS_VOICE_ID in .env`);
   let failed = 0;
-  const each = (fn) => videos.flatMap((v) => v.scenes.flatMap((s) => p.languages.map((lang) => () => fn(v, s, lang))));
+  const each = (fn) => videos.flatMap((v) => v.scenes.filter((s) => !onlyScene || s.id === onlyScene).flatMap((s) => p.languages.map((lang) => () => fn(v, s, lang))));
+
+  // Two requests at a time: quicker, and inside every plan's limit.
+  const two = async (jobs) => {
+    const next = async () => { while (jobs.length) await jobs.shift()(); };
+    await Promise.all([next(), next()]);
+  };
 
   if (!indexOnly)
-    for (const job of each(async (v, s, lang) => {
+    await two(each(async (v, s, lang) => {
       const file = clip(p, v, s, lang);
       const forced = force && (force === s.id || force === `${s.id}-${lang}`);
       if (!s.text[lang]) return console.warn(`skip ${s.id}-${lang}: no **${lang.toUpperCase()}:** line`);
       if (fs.existsSync(file) && !forced) return;
       try {
-        await tts(s.text[lang], file);
+        const timed = await tts(spoken(s.text[lang], lang), file);
+        try {
+          saveTimings(clip(p, v, s, lang, '.words.json'), timed, s.text[lang]);
+        } catch (e) {
+          console.warn(`     ${s.id}-${lang}: ${e.message}; aligning it separately`);
+          fs.rmSync(clip(p, v, s, lang, '.words.json'), { force: true });
+        }
         console.log(`ok   ${path.relative(p.audio, file)}  ${duration(file).toFixed(1)}s`);
       } catch (e) {
         failed++;
         console.error(`FAIL ${s.id}-${lang}: ${e.message}`);
       }
-    })) await job();
+    }));
 
   // Word timings, redone whenever the clip is newer than them.
   if (!indexOnly)
-    for (const job of each(async (v, s, lang) => {
+    await two(each(async (v, s, lang) => {
       const file = clip(p, v, s, lang);
       const out = clip(p, v, s, lang, '.words.json');
-      if (!fs.existsSync(file) || (fs.existsSync(out) && fs.statSync(out).mtimeMs > fs.statSync(file).mtimeMs)) return;
+      if (!fs.existsSync(file) || (fs.existsSync(out) && fs.statSync(out).mtimeMs >= fs.statSync(file).mtimeMs)) return;
       try {
-        fs.writeFileSync(out, JSON.stringify(await align(file, s.text[lang])));
+        saveTimings(out, await align(file, spoken(s.text[lang], lang)), s.text[lang]);
         console.log(`ok   ${path.relative(p.audio, out)}`);
       } catch (e) {
         failed++;
         console.error(`FAIL ${s.id}-${lang} timings: ${e.message}`);
       }
-    })) await job();
+    }));
 
   // Index: one table per video, real lengths, and the record-to slot.
   const L = p.languages;

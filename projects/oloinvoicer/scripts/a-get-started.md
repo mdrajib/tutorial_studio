@@ -11,7 +11,7 @@ over the same video. So in every scene both languages must name things in the sa
 Demo data used in every video: business **Shapla Traders**, customer **Karim Store**, supplier
 **Dhaka Fabrics**, item **Cotton Panjabi**. All invented. Record A1 last.
 
-## A1. OLO Invoicer in 3 minutes
+## A1. OLO Invoicer in 2 minutes
 
 **Goal:** the viewer knows where everything is. **Start:** logged in to the demo account, on the
 Dashboard, with a few invoices, quotations and payments already made.
@@ -19,14 +19,14 @@ Dashboard, with a few invoices, quotations and payments already made.
 ### A1-S01. Hook (about 14 s)
 - **Screen:** Dashboard, still. Slow cursor drift across the three cards.
 - **On-screen text:** Your whole business, on one screen
-- **EN:** Invoices in one notebook, dues in another, expenses in your head. OLO Invoicer puts all of it in one place. In the next three minutes, I'll show you where everything lives.
-- **BN:** এক খাতায় ইনভয়েস, আরেক খাতায় বাকির হিসাব, আর খরচের হিসাব মাথায়। OLO Invoicer এই সবকিছু এক জায়গায় নিয়ে আসে। পরের তিন মিনিটে দেখাবো কোথায় কী আছে।
+- **EN:** Invoices in one notebook, dues in another, expenses in your head. OLO Invoicer puts all of it in one place. In the next two minutes, I'll show you where everything lives.
+- **BN:** এক খাতায় ইনভয়েস, আরেক খাতায় বাকির হিসাব, আর খরচের হিসাব মাথায়। OLO Invoicer এই সবকিছু এক জায়গায় নিয়ে আসে। পরের দুই মিনিটে দেখাবো কোথায় কী আছে।
 
 ### A1-S02. The three numbers (about 17 s)
 - **Screen:** Point at `Invoiced`, `Collection`, `Due`, then at `Last 3 months` on one card.
 - **On-screen text:** Invoiced · Collection · Due
-- **EN:** Start with these three cards. Invoiced is how many invoices you've made. Collection is the money you've received. Due is the money customers still owe you. Each card has its own time period, and you can change it here.
-- **BN:** প্রথমে এই তিনটা কার্ড দেখুন। Invoiced মানে আপনি কতগুলো ইনভয়েস করেছেন। Collection হলো যে টাকা হাতে পেয়েছেন। আর Due হলো কাস্টমারের কাছে যে টাকা এখনো বাকি। প্রতিটা কার্ডের আলাদা সময়সীমা আছে, এখান থেকে বদলাতে পারবেন।
+- **EN:** Start with these three cards. Invoiced is how many invoices you've made. Collection is the money you've received. Due is the money customers still owe you. Each card shows the last three months.
+- **BN:** প্রথমে এই তিনটা কার্ড দেখুন। Invoiced মানে আপনি কতগুলো ইনভয়েস করেছেন। Collection হলো যে টাকা হাতে পেয়েছেন। আর Due হলো কাস্টমারের কাছে যে টাকা এখনো বাকি। প্রতিটা কার্ডে গত তিন মাসের হিসাব দেখায়।
 
 ### A1-S03. Quick actions (about 13 s)
 - **Screen:** Point at `Add Partner`, `New Invoice`, `New Quotation`.
@@ -49,8 +49,8 @@ Dashboard, with a few invoices, quotations and payments already made.
 ### A1-S06. Buying and spending (about 14 s)
 - **Screen:** Point at `Supplier Bill`, `Payments`, then `Expense`.
 - **On-screen text:** Money going out
-- **EN:** Supplier Bill is for what you buy. Payments shows money coming in and going out. And Expense is for daily costs, like rent, transport or tea.
-- **BN:** Supplier Bill হলো আপনি যা কেনেন তার জন্য। Payments-এ দেখা যায় কত টাকা এলো আর কত গেল। আর Expense হলো রোজকার খরচের জন্য, যেমন ভাড়া, যাতায়াত বা চা-নাস্তা।
+- **EN:** Supplier Bill is for what you buy. Payments is for other money coming in or going out. And Expense is for daily costs, like rent, transport or tea.
+- **BN:** Supplier Bill হলো আপনি যা কেনেন তার জন্য। Payments হলো অন্য যেসব টাকা আসে বা যায় তার জন্য। আর Expense হলো রোজকার খরচের জন্য, যেমন ভাড়া, যাতায়াত বা চা-নাস্তা।
 
 ### A1-S07. Reports (about 11 s)
 - **Screen:** Open `Reports`. Point at `Due Reports`, `Stock Reports`, `Profit/Loss Reports`.
@@ -62,8 +62,8 @@ Dashboard, with a few invoices, quotations and payments already made.
 - **Screen:** Click the search box, type `expense`, pause on the results, clear it. Then open the
   language icon and point at `English` and `বাংলা`.
 - **On-screen text:** Ctrl + Space to search · English or বাংলা
-- **EN:** Can't find something? Type it in the search box at the top. And if you prefer Bangla, click this icon and change the language.
-- **BN:** কিছু খুঁজে পাচ্ছেন না? উপরের সার্চ বক্সে লিখুন। আর অ্যাপটা বাংলায় চালাতে চাইলে এই আইকনে ক্লিক করে ভাষা বদলে নিন।
+- **EN:** Can't find something? On a computer, type it in the search box at the top. And if you prefer Bangla, click this icon and change the language.
+- **BN:** কিছু খুঁজে পাচ্ছেন না? কম্পিউটারে উপরের সার্চ বক্সে লিখুন। আর অ্যাপটা বাংলায় চালাতে চাইলে এই আইকনে ক্লিক করে ভাষা বদলে নিন।
 
 ### A1-S09. What next (about 8 s)
 - **Screen:** Back to the top of the Dashboard. Rest the cursor on `New Invoice`.
@@ -137,28 +137,28 @@ logged in to the demo account, Dashboard open, logo and signature image on the d
 - **BN:** এখন পাঁচ মিনিট সময় দিয়ে সেটআপ করলে আপনার প্রতিটা ইনভয়েস প্রফেশনাল দেখাবে। কাজটা একবারই করতে হবে। মেনু থেকে Settings খুলুন।
 
 ### A3-S02. Unlock the form (about 11 s)
-- **Screen:** Point at a field, then click `Manage Account.` at the top right. `Cancel` and `Save Changes` appear.
+- **Screen:** Point at the heading, click `Manage Account.`, then show `Save Changes` below the form.
 - **On-screen text:** Click "Manage Account" to edit
-- **EN:** This is your account information. It's locked at first, so you can't change it by accident. Click Manage Account to unlock it.
-- **BN:** এখানে আপনার অ্যাকাউন্টের তথ্য। শুরুতে এটা লক করা থাকে, যাতে ভুলে কিছু বদলে না যায়। Manage Account-এ ক্লিক করলে খুলে যাবে।
+- **EN:** This is your account information. To change it, click Manage Account. The Save Changes button will appear below the form.
+- **BN:** এখানে আপনার অ্যাকাউন্টের তথ্য। বদলাতে চাইলে Manage Account-এ ক্লিক করুন। ফর্মের নিচে Save Changes বাটন চলে আসবে।
 
 ### A3-S03. Business details (about 14 s)
-- **Screen:** Check Organization Name and Mobile Number, fill the address fields, click `Save Changes`.
-- **On-screen text:** Name · Mobile · Address → Save Changes
-- **EN:** Check your organization name and mobile number. Then fill in your address, city and country. The email can't be changed here. When you're done, click Save Changes.
-- **BN:** আপনার Organization Name আর মোবাইল নম্বর ঠিক আছে কি না দেখুন। তারপর ঠিকানা, শহর আর দেশ লিখুন। ইমেইলটা এখান থেকে বদলানো যায় না। শেষ হলে Save Changes-এ ক্লিক করুন।
+- **Screen:** Point at Organization Name and Mobile Number, fill the address, click `Save Changes`. Saving logs out; the owner logs in again (cut).
+- **On-screen text:** Save Changes logs you out. Log in again
+- **EN:** Check your organization name and mobile number. Then fill in your address, city and country. The email can't be changed here. Click Save Changes. You'll be logged out, so just log in again.
+- **BN:** আপনার Organization Name আর মোবাইল নম্বর ঠিক আছে কি না দেখুন। তারপর ঠিকানা, শহর আর দেশ লিখুন। ইমেইলটা এখান থেকে বদলানো যায় না। Save Changes-এ ক্লিক করুন। তখন লগআউট হয়ে যাবেন, তাই আবার লগইন করে নিন।
 
 ### A3-S04. Logo and signature (about 15 s)
-- **Screen:** Scroll to Logo & Signature. Upload the logo, then the signature.
-- **On-screen text:** PNG, JPG, SVG or GIF
-- **EN:** Scroll down to add your logo. Click the box, choose your picture, and upload it. Do the same for your signature. You can sign on white paper and take a clear photo of it.
-- **BN:** নিচে নামলে লোগো যোগ করার জায়গা পাবেন। বক্সে ক্লিক করে ছবি বেছে নিন, তারপর আপলোড করুন। একইভাবে আপনার সিগনেচারটাও দিন। সাদা কাগজে সই করে পরিষ্কার একটা ছবি তুললেই হবে।
+- **Screen:** Scroll to Logo & Signature. Upload the logo, then the signature (`assets/`).
+- **On-screen text:** Logo 300×200 px · Signature 300×100 px
+- **EN:** Back in Settings, scroll down to add your logo. Click the box, choose your picture, and click Upload. Do the same for your signature. Use small pictures. The size limit is written in each box.
+- **BN:** আবার Settings-এ এসে নিচে নামলে লোগো যোগ করার জায়গা পাবেন। বক্সে ক্লিক করে ছবি বেছে নিন, তারপর Upload-এ ক্লিক করুন। একইভাবে আপনার সিগনেচারটাও দিন। ছোট সাইজের ছবি দিন। কত বড় দেওয়া যাবে, সেটা বক্সেই লেখা আছে।
 
 ### A3-S05. Invoice prefixes (about 14 s)
-- **Screen:** Click the `Invoice` tab. Point at `Invoice Prefix` and `Quotation Prefix`.
+- **Screen:** Click the `Invoice` tab. Type INV and QT; both start empty.
 - **On-screen text:** INV for invoices, QT for quotations
-- **EN:** Now open the Invoice tab. The prefix is the short code before every invoice number, like I N V. You can keep it, or use a short form of your business name.
-- **BN:** এবার Invoice ট্যাবটা খুলুন। Prefix হলো ইনভয়েস নম্বরের আগের ছোট কোড, যেমন I N V। এটা এভাবেই রাখতে পারেন, অথবা আপনার ব্যবসার নামের ছোট রূপ দিতে পারেন।
+- **EN:** Now open the Invoice tab. A prefix is the short code before every invoice number. Write I N V for invoices and Q T for quotations, or a short form of your business name, up to five letters.
+- **BN:** এবার Invoice ট্যাবটা খুলুন। Prefix হলো ইনভয়েস নম্বরের আগের ছোট কোড। ইনভয়েসের জন্য I N V, আর কোটেশনের জন্য Q T লিখুন। চাইলে ব্যবসার নামের ছোট রূপও দিতে পারেন, সর্বোচ্চ পাঁচ অক্ষর।
 
 ### A3-S06. Tax and currency (about 13 s)
 - **Screen:** Point at `Tax Rate`, `Tax Type`, `Currency`, `Unit`. Choose BDT.
@@ -167,17 +167,16 @@ logged in to the demo account, Dashboard open, logo and signature image on the d
 - **BN:** এরপর Tax Rate, Currency আর যে Unit বেশি ব্যবহার করেন সেটা ঠিক করুন। ট্যাক্স না নিলে রেট শূন্য রাখুন। নিশ্চিত না হলে আপনার হিসাবরক্ষককে জিজ্ঞেস করুন।
 
 ### A3-S07. Show the logo and save (about 10 s)
-- **Screen:** Turn on `Show Logo on Documents`, click `Save Settings`.
-- **On-screen text:** Turn on "Show Logo on Documents"
-- **EN:** Turn on Show Logo on Documents, so your logo appears on your invoices and quotations. Then click Save Settings.
-- **BN:** Show Logo on Documents চালু করে দিন, তাহলে ইনভয়েস আর কোটেশনে আপনার লোগো দেখা যাবে। তারপর Save Settings-এ ক্লিক করুন।
+- **Screen:** Point at `Show Logo on Documents` (already Enable), click `Save Settings`. Saving logs out; the owner logs in again (cut).
+- **On-screen text:** Save Settings logs you out. Log in again
+- **EN:** Make sure Show Logo on Documents is set to Enable, so your logo appears on your invoices and quotations. Then click Save Settings, and log in once more.
+- **BN:** Show Logo on Documents-এ Enable আছে কি না দেখে নিন, তাহলে ইনভয়েস আর কোটেশনে আপনার লোগো দেখা যাবে। তারপর Save Settings-এ ক্লিক করুন, আর আরেকবার লগইন করে নিন।
 
 ### A3-S08. Pick a design (about 11 s)
-- **Screen:** Click `Document Template`. Scroll slowly past the designs, then select one.
+- **Screen:** Click `Document Template`, click a design to preview it, then `Select`.
 - **On-screen text:** Nine designs to choose from
-- **Note:** **[check]** How a design is selected, and whether it saves by itself.
-- **EN:** Last step. Open Document Template. There are nine designs here. Pick the one that suits your business. You can change it any time.
-- **BN:** শেষ ধাপ। Document Template খুলুন। এখানে নয়টা ডিজাইন আছে। আপনার ব্যবসার সাথে যেটা মানায়, সেটা বেছে নিন। যেকোনো সময় বদলাতে পারবেন।
+- **EN:** Last step. Open Document Template. There are nine designs here. Click one to see it, then click Select. You can change it any time.
+- **BN:** শেষ ধাপ। Document Template খুলুন। এখানে নয়টা ডিজাইন আছে। যেকোনো একটায় ক্লিক করে দেখুন, তারপর Select-এ ক্লিক করুন। যেকোনো সময় বদলাতে পারবেন।
 
 ### A3-S09. What next (about 6 s)
 - **Screen:** Rest on the chosen design.
@@ -205,15 +204,14 @@ Panjabi must not exist yet, because this video creates both from inside the invo
 ### A4-S03. Choose the customer (about 10 s)
 - **Screen:** Type `Karim` in the partner Name field and pick Karim Store. The other fields fill in.
 - **On-screen text:** Type the name, pick from the list
-- **Note:** **[check]** Whether the new partner is selected by itself. If so, drop the first sentence.
 - **EN:** Now start typing the name here, and choose your customer. The email, address and mobile number fill in for you.
 - **BN:** এবার এখানে নামটা লিখতে শুরু করুন, আর কাস্টমার বেছে নিন। ইমেইল, ঠিকানা আর মোবাইল নম্বর নিজে থেকেই বসে যাবে।
 
 ### A4-S04. Add the product (about 11 s)
-- **Screen:** Click `New Item`. Fill Item Name (`Cotton Panjabi`), Keeping Unit, Price / Rate. Click `Create Item`.
+- **Screen:** Click `New Item`. Fill Item Name (`Cotton Panjabi`), Keeping Unit, Item Category (`Clothing`), Price / Rate. Click `Create Item`.
 - **On-screen text:** New Item → Create Item
-- **EN:** Next, what are you selling? Click New Item. Write the item name, choose the unit, and enter the price. Then click Create Item.
-- **BN:** এরপর, কী বিক্রি করছেন? New Item-এ ক্লিক করুন। পণ্যের নাম লিখুন, Unit বেছে নিন, আর দাম বসান। তারপর Create Item-এ ক্লিক করুন।
+- **EN:** Next, what are you selling? Click New Item. Write the item name, choose the unit and the category, and enter the price. Then click Create Item.
+- **BN:** এরপর, কী বিক্রি করছেন? New Item-এ ক্লিক করুন। পণ্যের নাম লিখুন, Unit আর Category বেছে নিন, আর দাম বসান। তারপর Create Item-এ ক্লিক করুন।
 
 ### A4-S05. Quantity and more items (about 13 s)
 - **Screen:** Pick Cotton Panjabi in the item line, set Quantity to 2, point at Price, then at the + button.
@@ -234,10 +232,10 @@ Panjabi must not exist yet, because this video creates both from inside the invo
 - **BN:** নাম আর মোট টাকাটা শেষবার দেখে নিন। তারপর Save-এ ক্লিক করুন। আপনার প্রথম ইনভয়েস তৈরি, নিজস্ব নম্বর সহ।
 
 ### A4-S08. Give it to the customer (about 10 s)
-- **Screen:** Click `Download PDF`, show the PDF, return, point at `Send Email`.
-- **On-screen text:** Download PDF or Send Email
-- **EN:** Click Download PDF to print it or share it on WhatsApp. Or click Send Email to send it straight to your customer.
-- **BN:** প্রিন্ট করতে বা WhatsApp-এ পাঠাতে Download PDF-এ ক্লিক করুন। অথবা Send Email-এ ক্লিক করে সরাসরি কাস্টমারকে পাঠিয়ে দিন।
+- **Screen:** Click `Download PDF`, show the PDF, return.
+- **On-screen text:** Download PDF → print or send
+- **EN:** Click Download PDF. Now you can print it, or send it to your customer on WhatsApp or by email.
+- **BN:** Download PDF-এ ক্লিক করুন। এবার এটা প্রিন্ট করতে পারেন, অথবা WhatsApp বা ইমেইলে কাস্টমারকে পাঠিয়ে দিতে পারেন।
 
 ### A4-S09. What next (about 10 s)
 - **Screen:** Saved invoice, cursor resting on `Payment`.
@@ -265,8 +263,8 @@ Panjabi must not exist yet, because this video creates both from inside the invo
 ### A5-S03. Bill to (about 8 s)
 - **Screen:** Type the customer name, then point at the preview.
 - **On-screen text:** Bill to
-- **EN:** Next, Bill to. Write your customer's name here. It shows up in the preview on the right straight away.
-- **BN:** এরপর Bill to। এখানে কাস্টমারের নাম লিখুন। সাথে সাথে ডান পাশের preview-তে দেখা যাবে।
+- **EN:** Next, Bill to. Write your customer's name here. It shows up in the preview straight away.
+- **BN:** এরপর Bill to। এখানে কাস্টমারের নাম লিখুন। সাথে সাথে preview-তে দেখা যাবে।
 
 ### A5-S04. Invoice details (about 10 s)
 - **Screen:** Point at Invoice number, Issue date, Due date and Currency.
@@ -301,5 +299,5 @@ Panjabi must not exist yet, because this video creates both from inside the invo
 ### A5-S09. What next (about 8 s)
 - **Screen:** Same box, cursor on `Register`.
 - **On-screen text:** Next: Create your account
-- **EN:** That's it. To download your invoice, create your account. We'll show you how in the next video.
-- **BN:** ব্যস, এটুকুই। ইনভয়েস ডাউনলোড করতে আপনার অ্যাকাউন্ট খুলুন। পরের ভিডিওতে দেখাবো কীভাবে।
+- **EN:** That's it. To download your invoice, create your account. We show you how in its own video.
+- **BN:** ব্যস, এটুকুই। ইনভয়েস ডাউনলোড করতে আপনার অ্যাকাউন্ট খুলুন। কীভাবে খুলবেন, সেটা নিয়ে আলাদা একটা ভিডিও আছে।

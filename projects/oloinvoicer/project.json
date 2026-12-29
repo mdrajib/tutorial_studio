@@ -1,7 +1,11 @@
 {
   "url": "https://www.oloinvoicer.com",
   "languages": ["bn", "en"],
-  "voice": { "voiceId": "MmKnPDHrcojbMd98A1Xv", "modelId": "eleven_v4" },
+  "voice": { "modelId": "eleven_v4" },
+  "say": {
+    "en": { "OLO Invoicer": "Olo Invoicer" },
+    "bn": { "OLO Invoicer": "ওলো ইনভয়েসার" }
+  },
   "cursorColor": "#6d28d9",
   "scale": "1.1",
   "login": {
