@@ -52,3 +52,106 @@ The tick boxes change nothing on the page, so the cursor leaves them alone.
 - **On-screen text:** Record every payment
 - **EN:** When a customer pays, record it on the invoice. The due goes down by itself, and once it's all paid, the name leaves this list.
 - **BN:** কেউ টাকা দিলে ইনভয়েসে সেটা লিখে রাখুন। বাকিটা নিজে থেকেই কমে যাবে, আর সব শোধ হলে নামটাও এই তালিকা থেকে চলে যাবে।
+
+## E2. Check your stock
+
+**Goal:** see how many Cotton Shirts are left, and why. **Start:** logged in, Dashboard open, D1 done. Nothing is saved
+in this video.
+
+**Seen 30 Dec 2026:** Cotton Shirt has 17 (wide) and 18 (phone), so the voice does not name the stock. Its details add up:
+20 in from the bill, then 1 out for each sale. Use only Cotton Shirt: Cotton Panjabi's sale of 10 shows as 0.
+The details page opens with yesterday and today, so record on 30 Dec 2026, or set `From` to 29 Dec off camera first.
+
+### E2-S01. Hook (about 11 s)
+- **Screen:** Dashboard. Then `Reports`, `Stock Reports`.
+- **On-screen text:** How many are left?
+- **EN:** A customer asks, do you have more of these? You don't need to go and count the shelf. Open Reports, then Stock Reports.
+- **BN:** কাস্টমার জিজ্ঞেস করলেন, এটা কি আরও আছে? তাক গুনে দেখতে হবে না। Reports খুলে Stock Reports-এ যান।
+
+### E2-S02. The list (about 9 s)
+- **Screen:** Point at Cotton Shirt's name, then its `Stock`.
+- **On-screen text:** Stock = how many are left
+- **EN:** All your items are here. Beside each name you see the Stock, meaning how many are left. Zero means it's sold out.
+- **BN:** আপনার সব আইটেম এখানে আছে। প্রতিটা নামের পাশে Stock, মানে কয়টা বাকি আছে। শূন্য মানে শেষ।
+
+### E2-S03. Find one item (about 8 s)
+- **Screen:** Type "Cotton Shirt" in `Search`.
+- **On-screen text:** Search by name
+- **EN:** If your list is long, write the item's name in Search. Here, Cotton Shirt.
+- **BN:** তালিকা লম্বা হলে Search-এ আইটেমের নাম লিখুন। এখানে Cotton Shirt।
+
+### E2-S04. Open the details (about 8 s)
+- **Screen:** Click the eye at the end of the row.
+- **On-screen text:** The eye shows the details
+- **EN:** Want to know where they went? Click the eye at the end of the row.
+- **BN:** মাল কোথায় গেল জানতে চান? লাইনের শেষে চোখের চিহ্নে ক্লিক করুন।
+
+### E2-S05. In and out (about 13 s)
+- **Screen:** Point at `+20 In` on the bill, then `-1 Out` on a sale, then its invoice number.
+- **On-screen text:** In = bought · Out = sold
+- **EN:** In means goods came in. Here, twenty came from a supplier bill. Out means goods were sold, and beside it is the invoice number.
+- **BN:** In মানে মাল ঢুকেছে। এখানে সাপ্লায়ারের বিল থেকে বিশটা এসেছে। Out মানে মাল বিক্রি হয়েছে, আর পাশেই আছে ইনভয়েস নম্বর।
+
+### E2-S06. Older dates (about 8 s)
+- **Screen:** Point at `From`, then `To`.
+- **On-screen text:** Change From to see older ones
+- **EN:** It shows only yesterday and today at first. To see older ones, change From.
+- **BN:** শুরুতে শুধু গতকাল আর আজকের হিসাব দেখা যায়। আগেরগুলো দেখতে From বদলে নিন।
+
+### E2-S07. It counts by itself (about 11 s)
+- **Screen:** Rest on the `Qty` column.
+- **On-screen text:** Bills add, invoices subtract
+- **EN:** You don't have to change the stock by hand. Save a bill and it goes up. Save an invoice and it goes down.
+- **BN:** স্টক হাতে বদলাতে হয় না। বিল সেভ করলে স্টক বাড়ে, আর ইনভয়েস সেভ করলে কমে।
+
+## E3. See what sells best
+
+**Goal:** find the best seller, Cotton Panjabi (12 sold), then look at Cotton Shirt alone. **Start:** logged in,
+Dashboard open. Nothing is saved in this video.
+
+**Seen 30 Dec 2026:** 12 Cotton Panjabi in both demo accounts; Cotton Shirt 3 (wide) and 2 (phone), so the voice does not
+name that. The list is not sorted by quantity. Returned goods are not taken off: 2 of the 12 came back. An item without a
+cost shows its whole price as profit, so the profit scene uses Cotton Shirt (price 1200, cost 800). Record before the
+monthly invoices of 31 Dec 2026.
+
+### E3-S01. Hook (about 11 s)
+- **Screen:** Dashboard. Then `Reports`, `Sales Reports`.
+- **On-screen text:** What sells best?
+- **EN:** Which item sells the most in your shop? If you know that, you know what to buy next. Open Reports, then Sales Reports.
+- **BN:** আপনার দোকানে কোন জিনিসটা সবচেয়ে বেশি চলে? জানা থাকলে বুঝবেন, সামনে কী কিনতে হবে। Reports খুলে Sales Reports-এ যান।
+
+### E3-S02. The quantity (about 9 s)
+- **Screen:** Point at the `Quantity` heading, then Cotton Panjabi's 12.
+- **On-screen text:** Quantity = how many you sold
+- **EN:** Look at the Quantity. That's how many you sold. Here, Cotton Panjabi is ahead, with twelve.
+- **BN:** Quantity দেখুন। মানে কয়টা বিক্রি হয়েছে। এখানে Cotton Panjabi সবার আগে, বারোটা।
+
+### E3-S03. Not in order (about 8 s)
+- **Screen:** Move down the `Quantity` column.
+- **On-screen text:** Compare every row
+- **EN:** The list isn't sorted by sales, so the best seller may not be at the top. Check every row.
+- **BN:** তালিকাটা বিক্রি অনুযায়ী সাজানো নয়, তাই সেরাটা উপরে না-ও থাকতে পারে। সব লাইন দেখে নিন।
+
+### E3-S04. The dates (about 9 s)
+- **Screen:** Point at `To`, then `From`.
+- **On-screen text:** Pick your own dates
+- **EN:** At first you see the last month. For another time, like the Eid season, change From and To.
+- **BN:** শুরুতে গত এক মাসের বিক্রি দেখা যায়। অন্য সময়ের হিসাব চাইলে, যেমন ঈদের মৌসুম, From আর To বদলে নিন।
+
+### E3-S05. One item (about 10 s)
+- **Screen:** Click `Select items...`, tick Cotton Shirt, click `Filter`.
+- **On-screen text:** Tick, then Filter
+- **EN:** Want to see just one item? Click Select items, tick the name, here Cotton Shirt, then click Filter.
+- **BN:** শুধু একটা আইটেম দেখতে চান? Select items-এ ক্লিক করে নামটায় টিক দিন, এখানে Cotton Shirt, তারপর Filter-এ ক্লিক করুন।
+
+### E3-S06. The profit (about 11 s)
+- **Screen:** Point at Cotton Shirt's `Price`, `Cost`, `Profit`.
+- **On-screen text:** No cost saved? Profit looks too high
+- **EN:** You also see the Price, the Cost and the Profit. The profit is right only if you saved the item's cost. Without it, it looks too high.
+- **BN:** সাথে Price, Cost আর Profit-ও দেখা যায়। আইটেমের কেনা দাম লেখা থাকলেই লাভের হিসাব ঠিক হবে। না থাকলে লাভ বেশি দেখাবে।
+
+### E3-S07. Use it (about 8 s)
+- **Screen:** Rest on the `Quantity` of the row.
+- **On-screen text:** Look before you buy
+- **EN:** Before you buy new stock, look here first. Buy more of what sells, and less of what doesn't.
+- **BN:** নতুন মাল কেনার আগে একবার এখানে দেখে নিন। যেটা বেশি চলে সেটা বেশি কিনুন, যেটা চলে না সেটা কম।
