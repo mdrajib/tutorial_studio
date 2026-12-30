@@ -171,3 +171,74 @@ Settings list shows "Size", the item's window shows "size" and "m, l, xl".
 - **On-screen text:** Need stock for each size? Add each size as its own item
 - **EN:** One thing to know. An invoice won't ask for the size, and the stock is counted for all sizes together. To count each size, add it as its own item, like Cotton Shirt L.
 - **BN:** একটা কথা জেনে রাখুন। ইনভয়েসে সাইজ জানতে চাইবে না, আর স্টকের হিসাব হয় সব সাইজ মিলিয়ে। আলাদা হিসাব রাখতে চাইলে প্রতিটা সাইজ আলাদা প্রোডাক্ট হিসেবে যোগ করুন, যেমন Cotton Shirt L।
+
+## G4. Send invoices from your own email
+
+**Goal:** connect a Gmail address, so invoices go to customers from it. **Start:** logged in, Dashboard open, no mail
+service yet. Each real take saves the demo account's own Gmail address and its app password.
+
+**The owner types the app password**, never Claude: the take pauses there and the wait is cut. The field shows dots; the eye
+beside it is never clicked. The app password is made beforehand at Google, off camera (the Google account needs 2-Step
+Verification). Google's own pages are not shown.
+
+**Seen 30 Dec 2026, nothing saved:** `Settings`, `Email` has `How to configure` (its "i" icon opens a guide with the
+settings for Gmail, Outlook, Yahoo and Zoho, and a link to Google's app passwords) and `Add Mail Service`: SMTP Mail User,
+Password, Host, Port. Read from the site's code: after saving, a card shows the details with "Active" and dots for the
+password, and `Test Email Service` appears, which mails the address itself. `Send Mail` shows in an invoice's menu only
+when email is set up, and sends to the customer's email.
+
+**Site bug:** the test always shows "Failed to send mail", even after "Mail send successfully" (the code shows the second
+message every time). So the take only points at the button, and the voice says to look in the inbox. `Send Mail` is only
+pointed at as well: no email goes to a customer.
+
+**Tested 30 Dec 2026** with one real save and one test mail in dotbddev: "Data updated", the card shows Active, the form stays
+open, the screen says only "Failed to send mail", and the mail arrived (the owner saw it). `Send Mail` doesn't show until a
+new login: the setting is read only then.
+
+### G4-S01. Hook (about 10 s)
+- **Screen:** Dashboard. Then `Settings`, `Email`.
+- **On-screen text:** Invoices from your own email
+- **EN:** Do you download every invoice, then attach it to an email? You can send it straight from OLO Invoicer, from your own address. Open Settings, then Email.
+- **BN:** প্রতিটা ইনভয়েস ডাউনলোড করে আবার ইমেইলে অ্যাটাচ করছেন? OLO Invoicer থেকেই সরাসরি নিজের ইমেইল দিয়ে পাঠানো যায়। Settings খুলে Email-এ যান।
+
+### G4-S02. The guide (about 9 s)
+- **Screen:** Click the "i" beside `How to configure`; point at Gmail.
+- **On-screen text:** Settings for Gmail, Outlook, Yahoo and Zoho
+- **EN:** The How to configure guide lists the settings for Gmail, Outlook, Yahoo and Zoho. We'll use Gmail here.
+- **BN:** How to configure-এ Gmail, Outlook, Yahoo আর Zoho-র সেটিংস দেওয়া আছে। আমরা এখানে Gmail ব্যবহার করব।
+
+### G4-S03. App password (about 13 s)
+- **Screen:** In the guide, scroll to `Generate Google App Password` and point at it, then `Got it`.
+- **On-screen text:** Use an app password, not your Gmail password
+- **EN:** Your normal Gmail password won't work here. You need an app password from Google. This link opens the page for it. Turn on 2-Step Verification in Gmail first.
+- **BN:** এখানে Gmail-এর সাধারণ পাসওয়ার্ড কাজ করবে না। লাগবে Google-এর একটা App Password। এই লিংকে গেলেই সেটা বানাতে পারবেন। তার আগে Gmail-এ 2-Step Verification চালু করে নিন।
+
+### G4-S04. Address and password (about 10 s)
+- **Screen:** Click `Add Mail Service`. Type the demo Gmail address. Pause: the owner types the app password; cut.
+- **On-screen text:** Never share your app password
+- **EN:** Now click Add Mail Service. Under Mail User, type your full email address. In Password, paste the app password. Don't share it with anyone.
+- **BN:** এবার Add Mail Service-এ ক্লিক করুন। Mail User-এ আপনার পুরো ইমেইল ঠিকানা লিখুন। Password-এ সেই App Password বসান। এটা কাউকে দেবেন না।
+
+### G4-S05. Host and port (about 9 s)
+- **Screen:** Type smtp.gmail.com in `Host` and 587 in `Port`.
+- **On-screen text:** smtp.gmail.com · 587
+- **EN:** For Host, type smtp.gmail.com. For Port, type 587. If you use another email service, take these two from the guide.
+- **BN:** Host-এ লিখুন smtp.gmail.com। Port-এ লিখুন 587। অন্য ইমেইল ব্যবহার করলে এই দুটো ওই গাইড থেকে দেখে নিন।
+
+### G4-S06. Save it (about 6 s)
+- **Screen:** Click `Save`. The card shows with "Active".
+- **On-screen text:** Active = it's saved
+- **EN:** Click Save. Your email is now here, marked Active.
+- **BN:** Save-এ ক্লিক করুন। আপনার ইমেইল এখানে চলে এসেছে, পাশে লেখা Active।
+
+### G4-S07. Test it (about 10 s)
+- **Screen:** Point at `Test Email Service`; don't click.
+- **On-screen text:** Test it, then look in your inbox
+- **EN:** To be sure it works, click Test Email Service, then look in your own inbox. The screen may say it failed, so trust your inbox, not the message.
+- **BN:** ঠিকমতো কাজ করছে কিনা দেখতে Test Email Service-এ ক্লিক করে নিজের ইনবক্স দেখুন। স্ক্রিনে Failed লেখা আসতে পারে, তাই মেসেজ না দেখে ইনবক্স দেখুন।
+
+### G4-S08. Send an invoice (about 14 s)
+- **Screen:** Point at `Profile`, `Sign Out` (the new login is cut). `Invoice`, `Invoice List`, open a row's menu, point at `Send Mail`; don't click.
+- **On-screen text:** Invoice List → Send Mail
+- **EN:** Now log out, and log in again. Then open the Invoice List, and click the three dots on any invoice. Choose Send Mail, and the invoice goes to that customer's email.
+- **BN:** এবার একবার লগআউট করে আবার লগইন করুন। তারপর Invoice List খুলে যেকোনো ইনভয়েসের তিনটা ডটে ক্লিক করুন। Send Mail বেছে নিলেই ইনভয়েসটা ওই কাস্টমারের ইমেইলে চলে যাবে।

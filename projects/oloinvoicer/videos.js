@@ -295,6 +295,27 @@ async function pretendSize(page) {
   await page.route(/api\/backend\/attributes\/details\//, (r) => json(r, ['m', 'l', 'xl'].map((attrclass, i) => ({ id: 910 + i, attrclass }))));
 }
 
+// Settings > Email for G4. The real setup is saved beforehand, off camera, by the owner. In the take the page is told it
+// isn't there yet; the recorded Save is answered here and never reaches the site. The real password never gets to the page.
+async function emailNotYet(page) {
+  let saved = false;
+  await page.route(/\/api\/backend\/users\/\d+$/, async (route) => {
+    const method = route.request().method();
+    if (method === 'PATCH') {
+      saved = true;
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true }) });
+    }
+    if (method !== 'GET') return route.abort();
+    const response = await route.fetch();
+    const body = await response.json();
+    const u = body.result || body.data;
+    if (!u || !u.xmailuser) throw new Error('email is not set up in this account');
+    Object.assign(u, saved ? { xmailpass: 'x'.repeat(16) } : { xmailuser: '', xmailpass: '', xmailhost: '', xmailport: '' });
+    return route.fulfill({ response, json: body });
+  });
+}
+const mailField = (page, name) => page.locator(`input[name="${name}"]:visible`).last();
+
 // The payment window's x. Its other button records the payment, so a button with words is never clicked.
 async function closePayment(page) {
   if (!isLive(page)) return;
@@ -2281,6 +2302,96 @@ module.exports = ({ phone } = {}) => ({
           p?.scrollTo({ left: 0, behavior: 'smooth' });
         });
         await a.pointAt(row.locator('td').nth(1), n + 200);
+      },
+    },
+  },
+  // The email setup is already saved in both accounts; see emailNotYet. Nothing is saved or sent, so it can be repeated.
+  G4: {
+    start: '/dashboard',
+    login: false,
+    ready: async (page) => {
+      await emailNotYet(page);
+      await page.addInitScript(blurMobiles);
+      await page.evaluate(blurMobiles);
+      await page.evaluate(() => localStorage.removeItem('settingsActiveTab')); // Settings opens on its first tab
+      await dashboardReady(page);
+    },
+    scenes: {
+      'G4-S01': async (page, a, cue) => {
+        const t = cue('settings');
+        if (phone) await openMenu(page, a, t - 1900, 'Settings');
+        await a.clickAt(menuItem(page, 'Settings'), t);
+        const email = tab(page, 'Email');
+        await a.wait(() => email.waitFor());
+        if (isLive(page)) await email.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }));
+        await page.waitForTimeout(600);
+        await a.clickAt(email, cue('email') + 500);
+        await a.wait(() => button(page, 'Add Mail Service').waitFor());
+      },
+      'G4-S02': async (page, a, cue) => {
+        const how = page.getByText('How to configure', { exact: true }).first();
+        await a.clickAt(how.locator('xpath=following::*[local-name()="svg"][1]'), cue('how') + 700);
+        await a.wait(() => page.getByText('How to Configure Email Service').first().waitFor());
+        await a.pointAt(page.getByText('Gmail', { exact: true }).last(), cue('gmail'));
+        for (const [name, t] of [['Outlook/Office 365', cue('outlook')], ['Yahoo Mail', cue('yahoo')], ['Zoho Mail', cue('zoho')]]) {
+          if (!phone) await a.pointAt(page.getByText(name, { exact: true }).last(), t);
+        }
+        await a.pointAt(page.getByText('SMTP Server: smtp.gmail.com').last(), cue('gmail'));
+      },
+      'G4-S03': async (page, a, cue) => {
+        const link = page.getByText('Generate Google App Password').last(), t = cue('app');
+        await a.until(t - 1500);
+        if (isLive(page)) await slideInto(link, 700);
+        await a.pointAt(link, t);
+        await a.pointAt(page.getByText(/^\s*Open\s*$/).last(), cue('link', 'লিংকে'));
+        await a.pointAt(page.getByText(/For Gmail accounts with 2FA enabled/).last(), cue('verification'));
+      },
+      'G4-S04': async (page, a, cue) => {
+        const done = tab(page, 'Got it');
+        if (isLive(page)) await slideInto(done, 300);
+        await a.clickAt(done, 0);
+        await a.clickAt(button(page, 'Add Mail Service'), cue('add') + 900);
+        await a.wait(() => mailField(page, 'email').waitFor());
+        await a.typeAt(mailField(page, 'email'), EMAIL, cue('mail') + 600);
+        await a.typeAt(mailField(page, 'password'), 'demo text only 123', cue('password') + 500); // shows as dots
+      },
+      'G4-S05': async (page, a, cue) => {
+        await a.typeAt(mailField(page, 'host'), 'smtp.gmail.com', cue('host') + 500);
+        await a.typeAt(mailField(page, 'port'), '587', cue('port') + 300);
+      },
+      'G4-S06': async (page, a, cue) => {
+        await a.clickAt(tab(page, 'Save'), cue('save') + 500);
+        await a.wait(() => page.getByText('Current Configuration').first().waitFor());
+        const form = mailField(page, 'password');
+        if (isLive(page) && (await form.count())) await page.keyboard.press('Escape');
+        await a.pointAt(page.getByText(EMAIL, { exact: true }).last(), cue('email', 'ইমেইল') + 300);
+        await a.pointAt(page.getByText('Active', { exact: true }).last(), cue('active'));
+      },
+      'G4-S07': async (page, a, cue) => {
+        await a.pointAt(button(page, 'Test Email Service'), cue('test'));
+        await a.pointAt(page.getByText(EMAIL, { exact: true }).last(), cue('inbox', 'ইনবক্স'));
+        await a.pointAt(button(page, 'Test Email Service'), cue('failed', 'failed', 'লেখা'));
+        await a.pointAt(page.getByText(EMAIL, { exact: true }).last(), cue('inbox', 'ইনবক্স'));
+      },
+      'G4-S08': async (page, a, cue) => {
+        const t = cue('log', 'লগআউট');
+        await a.clickAt(phone ? page.locator('button:visible').filter({ hasText: /^\s*$/ }).nth(2) : tab(page, 'Profile'), t - 100);
+        const out = tab(page, 'Sign Out');
+        await a.wait(() => out.waitFor());
+        await a.pointAt(out, t + 800);
+        const list = cue('open', 'তারপর');
+        await a.until(list - 300);
+        if (isLive(page)) await a.skip(async () => { // the new login, cut
+          await page.goto(new URL('/dashboard', page.url()).href);
+          await dashboardReady(page);
+        });
+        await menuTo(page, a, 'Invoice', 'Invoice List', cue('invoice') + 900);
+        await a.wait(() => karimRow(page).waitFor());
+        const dots = cue('dots', 'ডটে');
+        await a.until(dots - 1500);
+        if (isLive(page)) await slideTable(page);
+        await a.clickAt(karimRow(page).locator('button').last(), dots);
+        await a.pointAt(tab(page, 'Send Mail'), cue('send') + 300);
       },
     },
   },

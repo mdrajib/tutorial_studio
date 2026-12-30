@@ -3,7 +3,7 @@
   "languages": ["bn", "en"],
   "voice": { "modelId": "eleven_v4" },
   "say": {
-    "en": { "OLO Invoicer takes": "Ohlo Invoicer takes", "In OLO Invoicer": "In Ohlo Invoicer", "OLO Invoicer": "Olo Invoicer" },
+    "en": { "OLO Invoicer takes": "Ohlo Invoicer takes", "In OLO Invoicer": "In Ohlo Invoicer", "from OLO Invoicer": "from Oh-lo Invoicer", "OLO Invoicer": "Olo Invoicer" },
     "bn": { "OLO Invoicer": "ওলো ইনভয়েসার" }
   },
   "cursorColor": "#6d28d9",
